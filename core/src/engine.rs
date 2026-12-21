@@ -16,6 +16,7 @@ pub static STOP: AtomicBool = AtomicBool::new(false);
 pub static FREQ: AtomicI64 = AtomicI64::new(0);
 pub static FOLLOW: AtomicBool = AtomicBool::new(true);
 pub static TONE: AtomicBool = AtomicBool::new(false);
+pub(crate) static GAIN_REQUEST: std::sync::Mutex<Option<(i32, i32)>> = std::sync::Mutex::new(None);
 pub static SQL: AtomicI32 = AtomicI32::new(-120);
 
 #[derive(Default)]
@@ -246,11 +247,11 @@ impl Session {
         }
         Ok(pcm)
     }
-    fn snapshot(&self, bins: Vec<u8>, seq: u64) -> String {
+    fn snapshot(&self, bins: Vec<u8>, seq: u64, gain: Option<serde_json::Value>) -> String {
         json!({"running":true,"mode":self.mode,"base":self.base,"center":self.lo,
             "hz":self.call.as_ref().map_or(self.base,|c|c.hz),"db":self.level.round() as i32,
             "sync":self.sync,"control":self.control,"grants":self.grants,"voice":self.voice,
-            "squelched":self.call.is_none() && self.gate.muted,"seq":seq,"bins":bins})
+            "gain":gain,"squelched":self.call.is_none() && self.gate.muted,"seq":seq,"bins":bins})
         .to_string()
     }
 }
@@ -313,7 +314,12 @@ pub fn run(
             }
         }
         if count % 5 == 0 {
-            notify(session.snapshot(plot.take_row(), count / 5))
+            // Agrupar cambios rápidos. Flutter nunca espera una operación de red.
+            let request = GAIN_REQUEST.lock().unwrap().take();
+            if request.is_some() || count % 50 == 0 {
+                radio.update_gain(request);
+            }
+            notify(session.snapshot(plot.take_row(), count / 5, radio.gain_report()))
         }
     }
     radio.restore()

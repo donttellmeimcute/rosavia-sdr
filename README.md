@@ -10,13 +10,22 @@ Vista de demostración con señales simuladas. [Ver el panel de móvil](docs/mov
 
 ## Escuchar
 
-1. Conecta el dispositivo a la misma red de confianza que el receptor. Detén cualquier otra aplicación que controle el Pluto. La versión actual necesita IIOD clásico por TCP 30431, RX1 I/Q de 12 bits y **6 MS/s**, unos 192 Mbit/s de datos útiles. Conviene Ethernet gigabit o una buena conexión wifi. Conserva la ganancia y la entrada de antena seleccionadas en el equipo.
+1. Conecta el dispositivo a la misma red de confianza que el receptor. Detén cualquier otra aplicación que controle el Pluto. La versión actual necesita IIOD clásico por TCP 30431, RX1 I/Q de 12 bits y **6 MS/s**, unos 192 Mbit/s de datos útiles. Conviene Ethernet gigabit o una buena conexión wifi. Rosavia inicia la sesión con la ganancia y la entrada de antena seleccionadas en el equipo.
 2. Pulsa **Pluto+**, escribe la IPv4 del receptor y guarda. En iOS permite el acceso a la red local. Toca la frecuencia para introducir MHz con punto o coma. Usa solo señales que tengas autorización para recibir.
 3. Pulsa **Escuchar**. Se reconoce automáticamente AM, FM estrecha, FM comercial mono entre 87 y 108 MHz o P25 fase 1. El receptor se inicia sin emitir tonos. **Probar sonido** envía un tono breve a la salida actual del sistema.
 4. Para P25 troncalizado, sintoniza un canal de control y deja activado **Seguir llamadas P25**. La aplicación aprende el plan de frecuencias de la señalización válida y usa la separación anunciada entre el canal de control y la voz. El indicador verde sigue la llamada. El marcador rosa conserva la sintonía de partida.
 5. Toca el espectro para cambiar la frecuencia inicial con el paso seleccionado. **Detener** cierra el flujo e intenta restaurar los ajustes de recepción anteriores. Si se pierde la conexión o se cierra el proceso de forma abrupta, verifica los ajustes del Pluto antes de reutilizarlo.
 
 El contador **Control** indica bloques de señalización P25 con CRC válido. **Saltos** cuenta las asignaciones seguidas y **Voz** los bloques de audio de 20 ms. Que haya señalización sin audio es normal. La dirección del receptor, la sintonía, el paso, el volumen, el umbral, las memorias y las preferencias de seguimiento y visualización se conservan localmente. La cascada solo permanece en memoria durante la sesión.
+
+## Ganancia RX
+
+Pulsa **Escuchar** para consultar los controles de RX1 del Pluto+. El panel **Ganancia RX** aparece debajo de la sintonía. El valor en dB indica la ganancia de la entrada de radio. El volumen del altavoz y el contraste de la cascada tienen controles independientes.
+
+- En **Manual**, mueve el deslizador y suéltalo para aplicar el valor o pulsa **−** y **+** para avanzar un paso. Rosavia consulta los límites del receptor cuando cambia la frecuencia del oscilador y comprueba la lectura después de cada cambio.
+- En **AGC lento**, **AGC rápido** o **AGC híbrido**, el receptor ajusta la ganancia. El panel muestra el valor actualizado durante la escucha. Solo se ofrecen los modos que anuncia el equipo.
+- Pulsa el icono de **Restaurar ganancia inicial** para deshacer el cambio. El ajuste se aplica a la sesión actual. Al pulsar **Detener**, Rosavia intenta recuperar la configuración inicial si todavía controla la ganancia. Si otro programa cambió el ajuste, Rosavia conserva el cambio que detecta.
+- En equipos sin los atributos compatibles de IIOD el panel indica que el control no está disponible. La recepción puede continuar.
 
 ## Espectro y cascada
 

@@ -1,5 +1,7 @@
 //! Cliente IIOD v0.x. Solo se abre el par de entrada de RX1.
+mod gain;
 use anyhow::{bail, ensure, Context, Result};
+use gain::{Gain, Rx};
 use rustfft::num_complex::Complex32 as C;
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -59,7 +61,10 @@ impl Link {
         Ok(self.get(&format!("READ {dev} {key}"))?.parse()?)
     }
     fn set(&mut self, dev: &str, key: &str, v: i64) -> Result<()> {
-        let n = v.to_string().len();
+        self.write_attr(dev, key, &v.to_string())
+    }
+    fn write_attr(&mut self, dev: &str, key: &str, v: &str) -> Result<()> {
+        let n = v.len();
         self.send(&format!("WRITE {dev} {key} {n}\r\n{v}"))?;
         ensure!(self.num()? == n, "No se pudo ajustar {key}");
         Ok(())
@@ -88,6 +93,7 @@ fn device(xml: &str, name: &str) -> Result<String> {
 
 pub struct Pluto {
     ctrl: Link,
+    gain: Option<Gain>,
     stream: Option<Link>,
     dev: String,
     adc: String,
@@ -109,7 +115,15 @@ impl Pluto {
             ctrl.value(&dev, LO)?,
         ];
         let request = format!("READBUF {adc} {}\r\n", N * 4);
+        let gain = if xml.contains("hardwaregain_available")
+            && xml.contains("gain_control_mode_available")
+        {
+            Gain::probe(&mut Rx(&mut ctrl, &dev)).ok()
+        } else {
+            None
+        };
         let mut p = Self {
+            gain,
             ctrl,
             stream: None,
             dev,
@@ -165,8 +179,21 @@ impl Pluto {
             (70_000_000..=6_000_000_000).contains(&hz),
             "Frecuencia de recepción fuera de rango"
         );
-        self.configure(2, hz)?;
+        if self.current[2] != hz {
+            self.configure(2, hz)?;
+            if let Some(g) = &mut self.gain {
+                g.update(&mut Rx(&mut self.ctrl, &self.dev), true, None);
+            }
+        }
         Ok(())
+    }
+    pub(crate) fn update_gain(&mut self, request: Option<(i32, i32)>) {
+        if let Some(g) = &mut self.gain {
+            g.update(&mut Rx(&mut self.ctrl, &self.dev), false, request);
+        }
+    }
+    pub(crate) fn gain_report(&self) -> Option<serde_json::Value> {
+        self.gain.as_ref().map(Gain::report)
     }
     pub fn prime(&mut self) -> Result<()> {
         self.stream.as_mut().unwrap().send(&self.request.repeat(3))
@@ -197,6 +224,12 @@ impl Pluto {
         // El cierre del socket descarta los READBUF pendientes.
         self.stream.take();
         let mut error = None;
+        // Comparar antes de volver al LO inicial, que puede cambiar los límites.
+        let checked = self
+            .gain
+            .as_mut()
+            .map(|g| g.check_owner(&mut Rx(&mut self.ctrl, &self.dev)))
+            .transpose();
         for i in [2, 0, 1] {
             if self.current[i] == self.original[i] {
                 continue;
@@ -214,6 +247,11 @@ impl Pluto {
                 Ok(())
             })() {
                 error = Some(e)
+            }
+        }
+        if let Some(g) = &mut self.gain {
+            if let Err(e) = checked.and_then(|_| g.restore(&mut Rx(&mut self.ctrl, &self.dev))) {
+                error = Some(e.context("No se pudo restaurar la ganancia de RX1"));
             }
         }
         if let Some(e) = error {

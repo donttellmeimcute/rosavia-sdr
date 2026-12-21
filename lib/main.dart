@@ -9,6 +9,7 @@ import 'scope.dart';
 import 'spectrum.dart';
 import 'waterfall.dart';
 import 'memories.dart';
+import 'gain.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -549,6 +550,18 @@ class _ConsoleState extends State<Console> {
             icon: const Icon(Icons.router_outlined, size: 17),
             label: Text('Pluto+   ·   $ip', style: small),
           ),
+        ),
+        const Divider(color: edge, height: 18),
+        GainControl(
+          info: stopping ? null : report['gain'],
+          unavailable: stopping
+              ? 'Restaurando ajustes…'
+              : !busy
+              ? 'Pulsa Escuchar para leer la ganancia del Pluto+.'
+              : report['seq'] == null
+              ? 'Consultando al receptor…'
+              : 'Este equipo no anuncia controles de ganancia compatibles.',
+          send: widget.radio.gain,
         ),
       ],
     ),

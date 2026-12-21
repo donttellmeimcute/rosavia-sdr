@@ -9,6 +9,7 @@ abstract interface class Receiver {
   void set(int hz, int volume, bool follow);
   void tone();
   void squelch(int db);
+  void gain(int mode, int db);
   Map<String, dynamic> read();
   void dispose();
 }
@@ -28,6 +29,12 @@ class PlutoRadio implements Receiver {
         Void Function(Int64, Uint32, Int32),
         void Function(int, int, int)
       >('rv_set');
+  late final _gain = _lib
+      .lookupFunction<Void Function(Int32, Int32), void Function(int, int)>(
+        'rv_gain',
+      );
+  @override
+  void gain(int mode, int db) => _gain(mode, db);
   late final _sql = _lib
       .lookupFunction<Void Function(Int32), void Function(int)>('rv_sql');
   @override

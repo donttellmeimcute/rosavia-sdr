@@ -24,6 +24,15 @@ class TestRadio implements Receiver {
   void tone() {}
   @override
   void squelch(int db) {}
+  int gainMode = 1, gainValue = 46;
+  final requests = <(int, int)>[];
+  @override
+  void gain(int mode, int db) {
+    requests.add((mode, db));
+    gainMode = mode == -1 ? 1 : mode;
+    gainValue = mode == -1 ? 46 : db;
+  }
+
   @override
   void stop() {
     active = false;
@@ -34,6 +43,16 @@ class TestRadio implements Receiver {
   @override
   Map<String, dynamic> read() => {
     'running': active,
+    if (active)
+      'gain': {
+        'modes': [0, 1, 2, 3],
+        'mode': gainMode,
+        'db': gainValue,
+        'min': -3,
+        'max': 71,
+        'step': 1,
+        'modified': gainMode != 1,
+      },
     'mode': active ? 'P25 · Canal de control' : 'Detenido',
     'center': freq + 1200000,
     'hz': freq,

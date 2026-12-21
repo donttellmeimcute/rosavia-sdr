@@ -8,7 +8,7 @@ flutter build ios --release --no-codesign
 # Verificar que el enlazador conserva la interfaz FFI que usa Dart.
 app=build/ios/iphoneos/Runner.app
 nm -gU "$app/Runner" > build/ios/exports.txt
-for name in rv_start rv_stop rv_set rv_tone rv_sql rv_state; do
+for name in rv_start rv_stop rv_set rv_tone rv_sql rv_gain rv_state; do
     grep -q "_$name$" build/ios/exports.txt
 done
 mkdir -p build/ios/Payload

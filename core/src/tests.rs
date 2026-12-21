@@ -78,3 +78,17 @@ fn trunking_crc_and_inversion() {
         }
     }
 }
+
+#[test]
+fn spectrum_tracks_gain_without_clipping() {
+    let mut fft = crate::dsp::Analyzer::new(8192);
+    for gain in [0.001, 0.9] {
+        let raw: Vec<_> = (0..8192)
+            .map(|j| C::from_polar(gain, j as f32 * TAU / 8.))
+            .collect();
+        let points = fft.plot(&raw);
+        assert_eq!(points.len(), 512);
+        assert!(points[320] > 150);
+        assert!(points.iter().filter(|v| **v < 80).count() > 450);
+    }
+}

@@ -9,7 +9,7 @@ pub struct Plan {
     nac: Option<u16>,
     control: Option<u16>,
     denied: Vec<(u16, u16, u64)>,
-    pub tdma: bool,
+    pub tdma_until: u64,
 }
 impl Plan {
     pub fn update(&mut self, nac: u16, k: TsbkKind, base: i64, now: u64) -> Option<i64> {
@@ -66,7 +66,7 @@ impl Plan {
         let cc = self.iden.resolve(self.control?)?.rx_hz as i64;
         let hz = self.iden.resolve(chan)?.rx_hz as i64;
         if self.iden.timeslot(chan)?.1 {
-            self.tdma = true;
+            self.tdma_until = now + 75;
             return None;
         }
         // Trasladar la separación entre frecuencias a la sintonía local.

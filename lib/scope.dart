@@ -175,6 +175,7 @@ class Scope extends CustomPainter {
         text: TextSpan(
           text: label,
           style: const TextStyle(
+            fontFamily: 'Roboto',
             color: dim,
             fontSize: 11,
             fontFeatures: [ui.FontFeature.tabularFigures()],

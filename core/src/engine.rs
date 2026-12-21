@@ -113,7 +113,7 @@ impl Session {
                             }
                         }
                         if self.call.is_none() {
-                            self.mode = if self.plan.tdma {
+                            self.mode = if now < self.plan.tdma_until {
                                 "P25 · Asignación TDMA"
                             } else {
                                 "P25 · Canal de control"

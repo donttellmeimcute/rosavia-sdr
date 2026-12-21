@@ -109,12 +109,21 @@ impl Analyzer {
         &self.bins
     }
     pub fn plot(&mut self, raw: &[C]) -> Vec<u8> {
-        self.measure(raw)
+        // Ganancia, antena y ruido de banda cambian entre radios. El nivel de
+        // RX se conserva en dBFS. Solo el contraste del dibujo es relativo.
+        let levels: Vec<f32> = self
+            .measure(raw)
             .chunks(16)
-            .map(|s| {
-                let db = 10. * s.iter().copied().fold(1e-15, f32::max).log10();
-                ((db + 109.) * 4.4).clamp(0., 255.) as u8
-            })
+            .map(|s| 10. * s.iter().copied().fold(1e-15, f32::max).log10())
+            .collect();
+        let mut sorted = levels.clone();
+        let floor = *sorted
+            .select_nth_unstable_by(levels.len() / 2, f32::total_cmp)
+            .1;
+        let span = (levels.iter().copied().fold(floor, f32::max) - floor).clamp(18., 42.);
+        levels
+            .iter()
+            .map(|&db| (27. + 156. * (db - floor) / span).clamp(0., 205.) as u8)
             .collect()
     }
 }

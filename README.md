@@ -2,6 +2,12 @@
 
 Receptor de radio en español para **Windows, Android, iPhone y iPad**. Un núcleo en Rust recibe I/Q directamente de un Pluto+ o ADALM-Pluto compatible por red local. Flutter dibuja el espectro, la cascada y el panel de sintonía en rosa claro. Solo recepción. Sin SDR Console, servidor en el PC, cable de audio virtual ni grabaciones.
 
+**[Descargar Rosavia SDR para Windows, Android, iPhone o iPad](https://github.com/donttellmeimcute/rosavia-sdr/releases)**
+
+![Panel del receptor con las marcas de control y de voz](docs/panel.png)
+
+Vista de demostración con señales simuladas. [Ver el panel de móvil](docs/movil.png).
+
 ## Escuchar
 
 1. Conecta el dispositivo a la misma red de confianza que el receptor. Detén cualquier otra aplicación que controle el Pluto. La versión actual necesita IIOD clásico por TCP 30431, RX1 I/Q de 12 bits y **6 MS/s**, unos 192 Mbit/s de datos útiles. Conviene Ethernet gigabit o una buena conexión wifi. Conserva la ganancia y la entrada de antena seleccionadas en el equipo.

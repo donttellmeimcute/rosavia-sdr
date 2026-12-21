@@ -1,5 +1,6 @@
-//! Cliente IIOD v0.x. Solo se abre el par de entrada de RX1.
+//! Cliente IIOD clásico. RX1 y TX1 se abren por separado.
 mod gain;
+pub(crate) mod transmit;
 use anyhow::{bail, ensure, Context, Result};
 use gain::{Gain, Rx};
 use rustfft::num_complex::Complex32 as C;

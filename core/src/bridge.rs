@@ -1,7 +1,7 @@
 //! Frontera FFI. Las operaciones de red nunca se ejecutan en el hilo de Flutter.
 use crate::{
     audio::VOLUME,
-    engine::{run, FOLLOW, FREQ, GAIN_REQUEST, SQL, STOP, TONE},
+    engine::{run, FOLLOW, FREQ, GAIN_REQUEST, RX_FILTER, SQL, STOP, TONE},
 };
 use std::{
     net::Ipv4Addr,
@@ -28,6 +28,7 @@ pub extern "C" fn rv_start(ip: u32, hz: i64) -> i32 {
     send(serde_json::json!({"running":true,"mode":"Conectando…","base":hz,"hz":hz}).to_string());
     let result = thread::Builder::new()
         .name("Rosavia RX".into())
+        .stack_size(6 * 1024 * 1024)
         .spawn(move || {
             let result = std::panic::catch_unwind(|| run(Ipv4Addr::from(ip), send, None, true));
             let (message, err) = match result {
@@ -50,6 +51,7 @@ pub extern "C" fn rv_start(ip: u32, hz: i64) -> i32 {
 }
 #[no_mangle]
 pub extern "C" fn rv_stop() {
+    crate::tx::key(false);
     STOP.store(true, Release);
 }
 #[no_mangle]
@@ -59,6 +61,19 @@ pub extern "C" fn rv_set(hz: i64, volume: u32, follow: i32) {
     }
     VOLUME.store(volume.min(100), Release);
     FOLLOW.store(follow != 0, Release);
+}
+#[no_mangle]
+pub extern "C" fn rv_filter(mode: u32, width: u32) {
+    if mode <= 9
+        && (width == 0
+            || if mode == 3 {
+                (60000..=200000).contains(&width)
+            } else {
+                (4000..=30000).contains(&width)
+            })
+    {
+        RX_FILTER.store((mode << 24) | width, Release);
+    }
 }
 #[no_mangle]
 pub extern "C" fn rv_gain(mode: i32, db: i32) {
@@ -84,4 +99,54 @@ pub unsafe extern "C" fn rv_state(ptr: *mut u8, cap: usize) -> usize {
     }
     std::ptr::copy_nonoverlapping(s.as_ptr(), ptr, s.len());
     s.len()
+}
+
+/// # Safety
+/// `ptr` contiene exactamente `len` bytes de JSON UTF-8 durante esta llamada.
+#[no_mangle]
+pub unsafe extern "C" fn rv_tx(ip: u32, ptr: *const u8, len: usize) -> i32 {
+    if ptr.is_null() || len == 0 || len > 1024 {
+        return 0;
+    }
+    let Ok(settings) =
+        serde_json::from_slice::<serde_json::Value>(std::slice::from_raw_parts(ptr, len))
+    else {
+        return 0;
+    };
+    if !settings.is_object() || BUSY.swap(true, AcqRel) {
+        return 0;
+    }
+    crate::tx::begin();
+    send(serde_json::json!({"running":true,"mode":"Preparando micrófono…"}).to_string());
+    let result = thread::Builder::new()
+        .name("Rosavia PTT".into())
+        .stack_size(6 * 1024 * 1024)
+        .spawn(move || {
+            let attempt =
+                std::panic::catch_unwind(|| crate::tx::run(Ipv4Addr::from(ip), settings, send));
+            crate::tx::key(false);
+            let (message, error) = match attempt {
+                Ok(Ok(())) => ("PTT liberado".to_owned(), false),
+                Ok(Err(e)) => (format!("{e:#}"), true),
+                Err(_) => (
+                    "TX interrumpida. Verifica la salida del Pluto+.".into(),
+                    true,
+                ),
+            };
+            send(
+                serde_json::json!({"running":false,"mode":message,"error":error,"tx":false})
+                    .to_string(),
+            );
+            BUSY.store(false, Release);
+        });
+    if result.is_err() {
+        crate::tx::key(false);
+        BUSY.store(false, Release);
+        return 0;
+    }
+    1
+}
+#[no_mangle]
+pub extern "C" fn rv_key(held: i32) {
+    crate::tx::key(held == 1);
 }

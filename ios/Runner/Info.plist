@@ -14,8 +14,10 @@
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>Rosavia recibe la señal de tu PlutoSDR en la red local.</string>
+	<key>NSMicrophoneUsageDescription</key>
+    <string>Rosavia usa el micrófono para la prueba de nivel y la voz mientras pulsas PTT.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+	<string>Rosavia se conecta a tu PlutoSDR para recibir y transmitir por red local.</string>
 	<key>CFBundleName</key>
 	<string>rosavia</string>
 	<key>CFBundlePackageType</key>

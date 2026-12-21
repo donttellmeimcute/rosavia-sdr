@@ -71,6 +71,13 @@ impl Channel {
             band: vec![],
         }
     }
+    pub fn set_width(&mut self, width: u32) {
+        self.narrow = if width == 0 || width > 30000 {
+            Filter::new(65, 3800., 48000.)
+        } else {
+            Filter::new(129, width as f32 * 0.5, 48000.)
+        };
+    }
     pub fn tune(&mut self, raw: &[C]) -> Vec<C> {
         for ((v, x), r) in self.mix.iter_mut().zip(raw).zip(&self.rotor) {
             *v = *x * (*r * self.phase);
@@ -157,6 +164,8 @@ pub struct Analog {
     votes: usize,
     avg: [f32; 4],
     narrow: Filter,
+    wide_filter: Option<Filter>,
+    forced: Option<Mode>,
     voice: Filter,
     deviations: [f32; 18],
     seq: usize,
@@ -175,12 +184,31 @@ impl Default for Analog {
             seq: 0,
             tonal: 0,
             narrow: Filter::new(57, 5900., 48000.),
+            wide_filter: None,
+            forced: None,
             voice: Filter::new(65, 3250., 48000.),
         }
     }
 }
 impl Analog {
+    pub fn configured(mode: u32, width: u32) -> Self {
+        let mut a = Self::default();
+        a.forced = match mode {
+            1 => Some(Mode::Am),
+            2 => Some(Mode::Fm),
+            3 => Some(Mode::Wide),
+            _ => None,
+        };
+        if width >= 60000 {
+            a.wide_filter = Some(Filter::new(97, width as f32 * 0.5, 240000.));
+        } else if width > 0 {
+            a.narrow = Filter::new(129, width as f32 * 0.5, 48000.);
+        }
+        a
+    }
     pub fn decode(&mut self, band: &[C], wide: &[C], broadcast: bool) -> (Mode, Vec<i16>) {
+        let filtered = self.wide_filter.as_mut().map(|f| f.run(wide, 1));
+        let wide = filtered.as_deref().unwrap_or(wide);
         let x = self.narrow.run(band, 1);
         let mean = |v: &[C]| v.iter().map(|s| s.norm_sqr()).sum::<f32>() / v.len() as f32;
         let p = mean(&x).max(1e-14);
@@ -242,6 +270,7 @@ impl Analog {
         } else {
             Mode::Quiet
         };
+        let mode = self.forced.unwrap_or(mode);
         if mode != self.last {
             self.votes = 0;
             self.last = mode;
@@ -250,7 +279,9 @@ impl Analog {
             self.lp = 0.;
         }
         self.votes += 1;
-        if self.votes < (if mode == Mode::Fm { 5 } else { 18 }) || mode == Mode::Quiet {
+        if (self.forced.is_none() && self.votes < (if mode == Mode::Fm { 5 } else { 18 }))
+            || mode == Mode::Quiet
+        {
             return (Mode::Quiet, vec![]);
         }
         let input = if mode == Mode::Wide { wide } else { &x };
@@ -283,4 +314,20 @@ impl Analog {
                 .collect(),
         )
     }
+}
+
+#[cfg(test)]
+#[test]
+fn channel_width_rejects_adjacent_tone() {
+    let input = (0..N)
+        .map(|i| C::from_polar(1., std::f32::consts::TAU * 6000. * i as f32 / RATE as f32))
+        .collect::<Vec<_>>();
+    let mut ch = Channel::new(0);
+    let mut measure = |width| {
+        ch.set_width(width);
+        let y = ch.tune(&input);
+        y[200..].iter().map(|x| x.norm()).sum::<f32>() / (y.len() - 200) as f32
+    };
+    assert!(measure(8000) < 0.01);
+    assert!(measure(20000) > 0.90);
 }

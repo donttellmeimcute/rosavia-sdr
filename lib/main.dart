@@ -10,6 +10,7 @@ import 'spectrum.dart';
 import 'waterfall.dart';
 import 'memories.dart';
 import 'gain.dart';
+import 'transmit.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -111,6 +112,63 @@ class _ConsoleState extends State<Console> {
   late int step = steps.contains(widget.prefs.getInt('step'))
       ? widget.prefs.getInt('step')!
       : 12500;
+  static const rxModes = [
+    'Auto',
+    'AM',
+    'FM estrecha',
+    'FM comercial',
+    'P25',
+    'M17',
+    'DMR',
+    'NXDN 4800',
+    'NXDN 9600',
+    'YSF',
+  ];
+  static const narrow = [
+    0,
+    4000,
+    5000,
+    6000,
+    6250,
+    7500,
+    8000,
+    9000,
+    10000,
+    12000,
+    12500,
+    15000,
+    16000,
+    20000,
+    25000,
+    30000,
+  ];
+  static const broad = [
+    0,
+    60000,
+    80000,
+    100000,
+    120000,
+    150000,
+    180000,
+    200000,
+  ];
+  late int rxMode = (widget.prefs.getInt('rxMode') ?? 0).clamp(
+    0,
+    rxModes.length - 1,
+  );
+  List<int> get widths => rxMode == 3 ? broad : narrow;
+  int get viewWidth => width > 0
+      ? width
+      : rxMode == 3
+      ? 200000
+      : rxMode == 7
+      ? 6250
+      : 12500;
+  int savedWidth() => widths.contains(widget.prefs.getInt('bw.$rxMode'))
+      ? widget.prefs.getInt('bw.$rxMode')!
+      : 0;
+  late int width = savedWidth();
+  bool txPage = false;
   bool expanded = false;
   Timer? timer;
   Map<String, dynamic> report = {};
@@ -160,6 +218,16 @@ class _ConsoleState extends State<Console> {
         }
       },
       onExitRequested: () async {
+        if (txPage) {
+          widget.radio.ptt(false);
+          for (
+            int i = 0;
+            i < 50 && widget.radio.read()['running'] == true;
+            i++
+          ) {
+            await Future.delayed(const Duration(milliseconds: 100));
+          }
+        }
         stop();
         for (int i = 0; i < 60 && busy; i++) {
           await Future.delayed(const Duration(milliseconds: 100));
@@ -178,6 +246,7 @@ class _ConsoleState extends State<Console> {
   }
 
   void apply() {
+    widget.radio.filter(rxMode, width);
     widget.radio.squelch(threshold);
     widget.radio.set(hz, mute ? 0 : volume, follow);
   }
@@ -211,6 +280,7 @@ class _ConsoleState extends State<Console> {
         timer?.cancel();
         scope.reset();
       }
+      scope.channelWidth = data['width'] ?? viewWidth;
       final b = data['bins'];
       if (b is List && b.isNotEmpty) {
         scope.push(
@@ -369,6 +439,34 @@ class _ConsoleState extends State<Console> {
       style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600),
     ),
   );
+  Future<void> openTx() async {
+    if (txPage || stopping) return;
+    final address = addressOf(ip);
+    if (address == null) {
+      await edit(address: true);
+      return;
+    }
+    final resume = busy;
+    setState(() => txPage = true);
+    if (busy) stop();
+    while (mounted && busy) {
+      await Future.delayed(const Duration(milliseconds: 70));
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            TransmitPage(radio: widget.radio, address: address, ip: ip),
+      ),
+    );
+    if (!mounted) return;
+    setState(() => txPage = false);
+    if (resume &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      start();
+    }
+  }
+
   Widget header() => Row(
     children: [
       ClipRRect(
@@ -390,6 +488,14 @@ class _ConsoleState extends State<Console> {
           ),
         ),
       ),
+      TextButton(
+        onPressed: stopping || txPage ? null : openTx,
+        style: TextButton.styleFrom(
+          minimumSize: const Size(40, 40),
+          backgroundColor: const Color(0xffffe5ef),
+        ),
+        child: const Text('TX', style: TextStyle(fontWeight: FontWeight.w800)),
+      ),
       IconButton(
         tooltip: 'Memorias',
         icon: const Icon(Icons.bookmarks_outlined, color: rose),
@@ -406,7 +512,11 @@ class _ConsoleState extends State<Console> {
           size: 18,
         ),
         label: Text(
-          busy ? 'En línea' : 'Pluto+',
+          MediaQuery.sizeOf(context).width < 370
+              ? ''
+              : busy
+              ? 'En línea'
+              : 'Pluto+',
           style: const TextStyle(fontWeight: FontWeight.w700),
         ),
       ),
@@ -415,6 +525,101 @@ class _ConsoleState extends State<Console> {
   String stepLabel(int v) => v < 1000
       ? 'Paso  $v Hz'
       : 'Paso  ${(v / 1000).toString().replaceAll(RegExp(r'\.0$'), '')} kHz';
+  Widget filters() {
+    Widget menu(
+      String label,
+      List<int> items,
+      int value,
+      String Function(int) format,
+      ValueChanged<int> change,
+    ) {
+      return Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: small),
+            const SizedBox(height: 3),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xfffff3f8),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<int>(
+                  key: ValueKey(label),
+                  isExpanded: true,
+                  value: value,
+                  icon: const Icon(
+                    Icons.expand_more_rounded,
+                    color: rose,
+                    size: 18,
+                  ),
+                  items: [
+                    for (final v in items)
+                      DropdownMenuItem(
+                        value: v,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            format(v),
+                            style: const TextStyle(
+                              fontSize: 14,
+                              color: ink,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      change(v);
+                      widget.radio.filter(rxMode, width);
+                    }
+                  },
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Row(
+      children: [
+        menu(
+          'Modo RX',
+          List.generate(rxModes.length, (i) => i),
+          rxMode,
+          (i) => rxModes[i],
+          (v) {
+            setState(() {
+              rxMode = v;
+              width = savedWidth();
+              scope.channelWidth = viewWidth;
+            });
+            widget.prefs.setInt('rxMode', v);
+          },
+        ),
+        const SizedBox(width: 10),
+        menu(
+          'Ancho de canal',
+          widths,
+          width,
+          (v) => v == 0 ? 'Auto' : stepLabel(v).replaceFirst('Paso  ', ''),
+          (v) {
+            setState(() {
+              width = v;
+              scope.channelWidth = viewWidth;
+            });
+            widget.prefs.setInt('bw.$rxMode', v);
+          },
+        ),
+      ],
+    );
+  }
+
   Widget tuning() => card(
     Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -435,7 +640,7 @@ class _ConsoleState extends State<Console> {
                 ),
               ),
             ),
-            chip('Automático', rose),
+            chip(rxMode == 0 ? 'Automático' : 'RX fijo', rose),
           ],
         ),
         const SizedBox(height: 10),
@@ -522,11 +727,13 @@ class _ConsoleState extends State<Console> {
             ),
           ],
         ),
+        const SizedBox(height: 7),
+        filters(),
         const SizedBox(height: 15),
         SizedBox(
           width: double.infinity,
           child: FilledButton.icon(
-            onPressed: stopping
+            onPressed: stopping || txPage
                 ? null
                 : busy
                 ? stop

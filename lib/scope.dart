@@ -264,7 +264,7 @@ class Scope extends CustomPainter {
           : active
           ? const Color(0xff64ffe0)
           : const Color(0xffff91bf);
-      final bw = (12500 * w / band.span).clamp(4.0, 60.0);
+      final bw = (data.channelWidth * w / band.span).clamp(1.5, w);
       c.drawRect(
         Rect.fromLTRB(x - bw / 2, 0, x + bw / 2, y),
         Paint()..color = color.withValues(alpha: .10),

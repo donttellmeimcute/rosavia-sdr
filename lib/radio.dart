@@ -10,6 +10,9 @@ abstract interface class Receiver {
   void tone();
   void squelch(int db);
   void gain(int mode, int db);
+  void filter(int mode, int width);
+  bool transmit(int address, Map<String, dynamic> config);
+  void ptt(bool down);
   Map<String, dynamic> read();
   void dispose();
 }
@@ -29,6 +32,33 @@ class PlutoRadio implements Receiver {
         Void Function(Int64, Uint32, Int32),
         void Function(int, int, int)
       >('rv_set');
+  late final _filter = _lib
+      .lookupFunction<Void Function(Uint32, Uint32), void Function(int, int)>(
+        'rv_filter',
+      );
+  late final _tx = _lib
+      .lookupFunction<
+        Int32 Function(Uint32, Pointer<Uint8>, UintPtr),
+        int Function(int, Pointer<Uint8>, int)
+      >('rv_tx');
+  late final _key = _lib
+      .lookupFunction<Void Function(Int32), void Function(int)>('rv_key');
+  @override
+  void filter(int mode, int width) => _filter(mode, width);
+  @override
+  bool transmit(int address, Map<String, dynamic> config) {
+    final bytes = utf8.encode(jsonEncode(config));
+    final ptr = calloc<Uint8>(bytes.length);
+    try {
+      ptr.asTypedList(bytes.length).setAll(0, bytes);
+      return _tx(address, ptr, bytes.length) == 1;
+    } finally {
+      calloc.free(ptr);
+    }
+  }
+
+  @override
+  void ptt(bool down) => _key(down ? 1 : 0);
   late final _gain = _lib
       .lookupFunction<Void Function(Int32, Int32), void Function(int, int)>(
         'rv_gain',

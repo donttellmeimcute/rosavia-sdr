@@ -127,9 +127,11 @@ class Spectrum {
   int? center, tuned, pan;
   int sequence = -1;
   int revision = 0;
+  int channelWidth = 12500;
   Spectrum? frozen;
   void freeze() {
     frozen = Spectrum(settings)
+      ..channelWidth = channelWidth
       ..center = center
       ..tuned = tuned
       ..pan = pan

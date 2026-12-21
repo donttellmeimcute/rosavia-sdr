@@ -6,6 +6,28 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class TestRadio implements Receiver {
   int freq = 0;
+  int filterMode = 0, filterWidth = 0;
+  final txRequests = <Map<String, dynamic>>[];
+  final keyEvents = <bool>[];
+  @override
+  void filter(int mode, int width) {
+    filterMode = mode;
+    filterWidth = width;
+  }
+
+  @override
+  bool transmit(int address, Map<String, dynamic> config) {
+    active = true;
+    txRequests.add(config);
+    return true;
+  }
+
+  @override
+  void ptt(bool down) {
+    keyEvents.add(down);
+    if (!down) active = false;
+  }
+
   bool active = false, follow = true;
   @override
   bool start(int address, int hz) {

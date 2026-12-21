@@ -16,6 +16,11 @@ if ($Target -eq 'windows') {
     if (!(Test-Path $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER)){throw "Instala NDK 28.2.13676358 en el SDK de Android"}
     cargo +1.100.1 build --manifest-path core/Cargo.toml --release --locked --lib --target aarch64-linux-android
     Check-Result
+    $deps=& (Join-Path $ndk 'llvm-readelf.exe') --dynamic 'core/target/aarch64-linux-android/release/librosavia.so'
+    Check-Result
+    if (!($deps -match 'NEEDED.*\[libc\.so\]') -or ($deps -match 'NEEDED.*\[libc\+\+_shared\.so\]')) {
+        throw 'Enlace de Android incorrecto. Se necesitan libc del sistema y libc++ estática.'
+    }
     $dest='android/app/src/main/jniLibs/arm64-v8a'
     New-Item -ItemType Directory -Force $dest | Out-Null
     Copy-Item -LiteralPath core/target/aarch64-linux-android/release/librosavia.so -Destination $dest

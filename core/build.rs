@@ -69,6 +69,12 @@ fn main() {
                     .flag("--target=aarch64-linux-android28");
                 if cpp {
                     let libdir = clang.join("../sysroot/usr/lib/aarch64-linux-android");
+                    // Prefer the API stubs (libc.so, libm.so and libdl.so) to
+                    // Bionic's static archives alongside libc++_static.a.
+                    println!(
+                        "cargo:rustc-link-search=native={}",
+                        libdir.join("28").display()
+                    );
                     println!("cargo:rustc-link-search=native={}", libdir.display());
                     b.cpp_link_stdlib(None);
                 }

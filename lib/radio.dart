@@ -1,0 +1,83 @@
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+import 'package:ffi/ffi.dart';
+
+abstract interface class Receiver {
+  bool start(int address, int hz);
+  void stop();
+  void set(int hz, int volume, bool follow);
+  void tone();
+  Map<String, dynamic> read();
+  void dispose();
+}
+
+class PlutoRadio implements Receiver {
+  final DynamicLibrary _lib = Platform.isIOS
+      ? DynamicLibrary.process()
+      : DynamicLibrary.open(
+          Platform.isWindows ? 'rosavia.dll' : 'librosavia.so',
+        );
+  late final _start = _lib
+      .lookupFunction<Int32 Function(Uint32, Int64), int Function(int, int)>(
+        'rv_start',
+      );
+  late final _set = _lib
+      .lookupFunction<
+        Void Function(Int64, Uint32, Int32),
+        void Function(int, int, int)
+      >('rv_set');
+  late final _tone = _lib.lookupFunction<Void Function(), void Function()>(
+    'rv_tone',
+  );
+  late final _stop = _lib.lookupFunction<Void Function(), void Function()>(
+    'rv_stop',
+  );
+  late final _read = _lib
+      .lookupFunction<
+        UintPtr Function(Pointer<Uint8>, UintPtr),
+        int Function(Pointer<Uint8>, int)
+      >('rv_state');
+  final _buf = calloc<Uint8>(8192);
+  @override
+  bool start(int address, int hz) => _start(address, hz) == 1;
+  @override
+  void stop() => _stop();
+  @override
+  void tone() => _tone();
+  @override
+  void set(int hz, int volume, bool follow) => _set(hz, volume, follow ? 1 : 0);
+  @override
+  Map<String, dynamic> read() {
+    final n = _read(_buf, 8192);
+    return n == 0
+        ? {}
+        : jsonDecode(utf8.decode(_buf.asTypedList(n))) as Map<String, dynamic>;
+  }
+
+  @override
+  void dispose() {
+    _stop();
+    calloc.free(_buf);
+  }
+}
+
+int? addressOf(String text) {
+  final a = InternetAddress.tryParse(text.trim());
+  if (a == null ||
+      a.type != InternetAddressType.IPv4 ||
+      a.isMulticast ||
+      a.isLoopback ||
+      a.rawAddress.first == 0 ||
+      a.rawAddress.first == 255) {
+    return null;
+  }
+  return a.rawAddress.fold<int>(0, (v, x) => (v << 8) | x);
+}
+
+int? hzOf(String text) {
+  final v = double.tryParse(text.trim().replaceAll(',', '.'));
+  return v != null && v >= 70 && v <= 6000 ? (v * 1000000).round() : null;
+}
+
+String mhz(int hz) => (hz / 1000000).toStringAsFixed(hz % 100 == 0 ? 4 : 6);

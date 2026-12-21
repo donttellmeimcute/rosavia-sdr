@@ -1,0 +1,83 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rosavia/main.dart';
+import 'package:rosavia/radio.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class Fake implements Receiver {
+  int freq = 0;
+  bool active = false, follow = true;
+  @override
+  bool start(int address, int hz) {
+    active = true;
+    freq = hz;
+    return true;
+  }
+
+  @override
+  void set(int hz, int volume, bool f) {
+    freq = hz;
+    follow = f;
+  }
+
+  @override
+  void tone() {}
+  @override
+  void stop() {
+    active = false;
+  }
+
+  @override
+  void dispose() {}
+  @override
+  Map<String, dynamic> read() => {
+    'running': active,
+    'mode': active ? 'P25 · Canal de control' : 'Detenido',
+    'center': freq + 1200000,
+    'hz': freq,
+    'bins': List.filled(512, 40),
+  };
+}
+
+void main() {
+  test('dirección y MHz', () {
+    expect(addressOf('192.0.2.1'), 0xc0000201);
+    expect(addressOf('255.256.0.0'), isNull);
+    expect(hzOf('450,0125'), 450012500);
+    expect(hzOf('NaN'), isNull);
+    expect(hzOf('6001'), isNull);
+  });
+  for (final w in [320, 390, 820, 1100]) {
+    testWidgets('panel y seguimiento a $w px', (tester) async {
+      tester.view.physicalSize = Size(w.toDouble(), 840);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final rx = Fake();
+      await tester.pumpWidget(
+        Rosavia(rx, await SharedPreferences.getInstance()),
+      );
+      await tester.tap(find.text('100.0000'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), '450,0125');
+      await tester.tap(find.text('Sintonizar'));
+      await tester.pumpAndSettle();
+      expect(rx.freq, 450012500);
+      await tester.tap(find.text('Escuchar'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('P25 · Canal de control'), findsOneWidget);
+      await tester.ensureVisible(find.byType(Switch));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(Switch));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(rx.follow, false);
+      await tester.ensureVisible(find.text('Detener'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Detener'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(rx.active, false);
+      expect(tester.takeException(), isNull);
+    });
+  }
+}

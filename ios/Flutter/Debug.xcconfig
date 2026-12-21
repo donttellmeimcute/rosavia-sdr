@@ -1,0 +1,2 @@
+#include "Generated.xcconfig"
+OTHER_LDFLAGS = $(inherited) -force_load "$(PROJECT_DIR)/Flutter/librosavia.a" -framework AVFoundation -framework AudioToolbox -framework CoreAudio -framework CoreFoundation -framework Foundation -framework Security -lc++ -Wl,-export_dynamic -Wl,-u,_rv_state -Wl,-u,_rv_start -Wl,-u,_rv_stop -Wl,-u,_rv_set -Wl,-u,_rv_tone

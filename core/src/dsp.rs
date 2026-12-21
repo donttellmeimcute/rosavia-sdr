@@ -1,0 +1,263 @@
+use crate::pluto::{N, RATE};
+use rustfft::{num_complex::Complex32 as C, Fft, FftPlanner};
+use std::{f32::consts::TAU, sync::Arc};
+
+pub struct Filter {
+    taps: Vec<f32>,
+    mem: Vec<C>,
+}
+impl Filter {
+    pub fn new(size: usize, cutoff: f32, rate: f32) -> Self {
+        let mut taps: Vec<f32> = (0..size)
+            .map(|i| {
+                let a = TAU * (i as f32 - (size / 2) as f32) * cutoff / rate;
+                let sinc = if a == 0. { 1. } else { a.sin() / a };
+                sinc * (0.54 - 0.46 * (TAU * i as f32 / (size - 1) as f32).cos())
+            })
+            .collect();
+        let sum = taps.iter().sum::<f32>();
+        for t in &mut taps {
+            *t /= sum;
+        }
+        Self {
+            taps,
+            mem: vec![C::default(); size - 1],
+        }
+    }
+    pub fn run(&mut self, data: &[C], step: usize) -> Vec<C> {
+        self.mem.extend_from_slice(data);
+        let n = self.taps.len();
+        let mut out = Vec::with_capacity(data.len() / step);
+        for w in self.mem.windows(n).step_by(step) {
+            let mut v = C::default();
+            for (x, &k) in w.iter().zip(&self.taps) {
+                v += x * k;
+            }
+            out.push(v)
+        }
+        self.mem.drain(..data.len());
+        out
+    }
+}
+pub struct Channel {
+    rotor: Vec<C>,
+    phase: C,
+    turn: C,
+    mix: Vec<C>,
+    antialias: Filter,
+    base: Filter,
+    pub narrow: Filter,
+    pub wide: Vec<C>,
+    pub band: Vec<C>,
+}
+impl Channel {
+    pub fn new(offset: i64) -> Self {
+        let angle = -std::f64::consts::TAU * offset as f64 / RATE as f64;
+        let osc = |i: usize| {
+            C::from_polar(
+                1.,
+                (angle * i as f64).rem_euclid(std::f64::consts::TAU) as f32,
+            )
+        };
+        Self {
+            rotor: (0..N).map(osc).collect(),
+            turn: osc(N),
+            phase: C::new(1., 0.),
+            mix: vec![C::default(); N],
+            antialias: Filter::new(111, 108000., RATE as f32),
+            base: Filter::new(85, 17900., 240000.),
+            narrow: Filter::new(65, 3800., 48000.),
+            wide: vec![],
+            band: vec![],
+        }
+    }
+    pub fn tune(&mut self, raw: &[C]) -> Vec<C> {
+        for ((v, x), r) in self.mix.iter_mut().zip(raw).zip(&self.rotor) {
+            *v = *x * (*r * self.phase);
+        }
+        self.phase *= self.turn;
+        self.phase /= self.phase.norm();
+        self.wide = self.antialias.run(&self.mix, 25);
+        self.band = self.base.run(&self.wide, 5);
+        self.narrow.run(&self.band, 1)
+    }
+}
+
+pub struct Analyzer {
+    fft: Arc<dyn Fft<f32>>,
+    bins: Vec<f32>,
+}
+impl Analyzer {
+    pub fn new(n: usize) -> Self {
+        Self {
+            fft: FftPlanner::new().plan_fft_forward(n),
+            bins: vec![0.; n],
+        }
+    }
+    pub fn measure(&mut self, raw: &[C]) -> &[f32] {
+        let n = self.bins.len();
+        let mut a: Vec<_> = raw[..n]
+            .iter()
+            .enumerate()
+            .map(|(i, v)| *v * (1. - (i as f32 * TAU / n as f32).cos()) / (n as f32))
+            .collect();
+        self.fft.process(&mut a);
+        a.rotate_left(n / 2);
+        for (b, x) in self.bins.iter_mut().zip(a) {
+            *b = 0.7 * *b + 0.3 * x.norm_sqr();
+        }
+        &self.bins
+    }
+    pub fn plot(&mut self, raw: &[C]) -> Vec<u8> {
+        self.measure(raw)
+            .chunks(16)
+            .map(|s| {
+                let db = 10. * s.iter().copied().fold(1e-15, f32::max).log10();
+                ((db + 109.) * 4.4).clamp(0., 255.) as u8
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum Mode {
+    Am,
+    Fm,
+    Wide,
+    Quiet,
+}
+pub struct Analog {
+    prev: C,
+    dc: f32,
+    lp: f32,
+    last: Mode,
+    votes: usize,
+    avg: [f32; 4],
+    narrow: Filter,
+    voice: Filter,
+    deviations: [f32; 18],
+    seq: usize,
+    tonal: usize,
+}
+impl Default for Analog {
+    fn default() -> Self {
+        Self {
+            prev: C::default(),
+            dc: 0.,
+            lp: 0.,
+            last: Mode::Quiet,
+            votes: 0,
+            avg: [0.; 4],
+            deviations: [0.; 18],
+            seq: 0,
+            tonal: 0,
+            narrow: Filter::new(57, 5900., 48000.),
+            voice: Filter::new(65, 3250., 48000.),
+        }
+    }
+}
+impl Analog {
+    pub fn decode(&mut self, band: &[C], wide: &[C], broadcast: bool) -> (Mode, Vec<i16>) {
+        let x = self.narrow.run(band, 1);
+        let mean = |v: &[C]| v.iter().map(|s| s.norm_sqr()).sum::<f32>() / v.len() as f32;
+        let p = mean(&x).max(1e-14);
+        let total = mean(band);
+        let amp = x.iter().map(|s| s.norm()).sum::<f32>() / x.len() as f32;
+        let coh = x.windows(2).map(|s| s[1] * s[0].conj()).sum::<C>().arg();
+        let r = C::from_polar(1., -coh);
+        let mut dev = 0.;
+        let mut jump = 0.;
+        let mut prev = 0.;
+        let mut audio = [0f32; 960];
+        for (i, pair) in x.windows(2).enumerate() {
+            let v = (pair[1] * pair[0].conj() * r).arg();
+            audio[i] = v;
+            dev += v * v;
+            jump += (v - prev) * (v - prev);
+            prev = v;
+        }
+        let fm = (dev / x.len() as f32).sqrt();
+        self.deviations[self.seq % 18] = fm;
+        self.seq += 1;
+        // Una desviación casi constante en bloques consecutivos es típica
+        // de datos FSK. Aceptar habla modulada o un tono periódico estable.
+        let lo = self.deviations.iter().copied().fold(10., f32::min);
+        let hi = self.deviations.iter().copied().fold(0., f32::max);
+        let periodic = (14..=190).step_by(3).any(|lag| {
+            let score = (0..720)
+                .step_by(4)
+                .map(|i| audio[i] * audio[i + lag])
+                .sum::<f32>();
+            score > dev * 0.157
+        });
+        self.tonal = if periodic {
+            (self.tonal + 1).min(12)
+        } else {
+            self.tonal.saturating_sub(2)
+        };
+        let speech = self.seq >= 18 && (hi > lo * 2.6 || self.tonal >= 6);
+        let am = (1. - amp * amp / p).max(0.).sqrt();
+        let high = (jump / dev.max(1e-10)).sqrt();
+        let w = mean(wide).max(1e-14);
+        let we = wide.iter().map(|v| v.norm()).sum::<f32>() / wide.len() as f32;
+        for (b, v) in self
+            .avg
+            .iter_mut()
+            .zip([fm, am, high, p / total.max(1e-14)])
+        {
+            *b = 0.85 * *b + 0.15 * v;
+        }
+        let [fm, am, high, ratio] = self.avg;
+        let mode = if broadcast && we * we / w > 0.91 && total / w < 0.85 && w > 1e-11 {
+            Mode::Wide
+        } else if ratio < 0.59 || p < 1e-12 || coh.abs() > 0.39 {
+            Mode::Quiet
+        } else if am > 0.04 && am > fm * 1.6 && fm < 0.093 {
+            Mode::Am
+        } else if am < 0.18 && fm > 0.006 && fm < 0.38 && high < 0.4 && speech {
+            Mode::Fm
+        } else {
+            Mode::Quiet
+        };
+        if mode != self.last {
+            self.votes = 0;
+            self.last = mode;
+            self.prev = C::default();
+            self.dc = 0.;
+            self.lp = 0.;
+        }
+        self.votes += 1;
+        if self.votes < (if mode == Mode::Fm { 5 } else { 18 }) || mode == Mode::Quiet {
+            return (Mode::Quiet, vec![]);
+        }
+        let input = if mode == Mode::Wide { wide } else { &x };
+        let mut demod = Vec::with_capacity(960);
+        for (i, &v) in input.iter().enumerate() {
+            let y = if mode == Mode::Am {
+                v.norm() / amp.max(1e-10) - 1.
+            } else {
+                (v * self.prev.conj()).arg()
+            };
+            self.prev = v;
+            self.dc += if mode == Mode::Wide { 0.002 } else { 0.01 } * (y - self.dc);
+            let sample = (y - self.dc)
+                * match mode {
+                    Mode::Fm => 1.8,
+                    Mode::Wide => 0.33,
+                    _ => 0.8,
+                };
+            self.lp += if mode == Mode::Wide { 0.07 } else { 0.42 } * (sample - self.lp);
+            if mode != Mode::Wide || i % 5 == 0 {
+                demod.push(C::new(self.lp, 0.));
+            }
+        }
+        (
+            mode,
+            self.voice
+                .run(&demod, 6)
+                .iter()
+                .map(|v| (v.re.tanh() * 26000.) as i16)
+                .collect(),
+        )
+    }
+}

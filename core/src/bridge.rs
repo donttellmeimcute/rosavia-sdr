@@ -1,0 +1,76 @@
+//! Frontera FFI. Las operaciones de red nunca se ejecutan en el hilo de Flutter.
+use crate::{
+    audio::VOLUME,
+    engine::{run, FOLLOW, FREQ, STOP, TONE},
+};
+use std::{
+    net::Ipv4Addr,
+    sync::{
+        atomic::{AtomicBool, Ordering::*},
+        LazyLock, Mutex,
+    },
+    thread,
+};
+static BUSY: AtomicBool = AtomicBool::new(false);
+static STATE: LazyLock<Mutex<String>> = LazyLock::new(|| Mutex::new(String::from("{}")));
+fn send(text: String) {
+    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = text;
+}
+#[no_mangle]
+pub extern "C" fn rv_start(ip: u32, hz: i64) -> i32 {
+    if !(70_000_000..=6_000_000_000).contains(&hz) || BUSY.swap(true, AcqRel) {
+        return 0;
+    }
+    FREQ.store(hz, Release);
+    STOP.store(false, Release);
+    TONE.store(false, Release);
+    send(serde_json::json!({"running":true,"mode":"Conectando…","base":hz,"hz":hz}).to_string());
+    let result = thread::Builder::new()
+        .name("Rosavia RX".into())
+        .spawn(move || {
+            let result = std::panic::catch_unwind(|| run(Ipv4Addr::from(ip), send, None, true));
+            let (message, err) = match result {
+                Ok(Ok(())) => ("Detenido".to_string(), false),
+                Ok(Err(e)) => (format!("{e:#}"), true),
+                Err(_) => (
+                    "Error interno del receptor. Vuelve a conectar.".into(),
+                    true,
+                ),
+            };
+            send(serde_json::json!({"running":false,"mode":message,"error":err}).to_string());
+            BUSY.store(false, Release);
+        });
+    if result.is_err() {
+        BUSY.store(false, Release);
+        send("{}".into());
+        return 0;
+    }
+    1
+}
+#[no_mangle]
+pub extern "C" fn rv_stop() {
+    STOP.store(true, Release);
+}
+#[no_mangle]
+pub extern "C" fn rv_set(hz: i64, volume: u32, follow: i32) {
+    if (70_000_000..=6_000_000_000).contains(&hz) {
+        FREQ.store(hz, Release);
+    }
+    VOLUME.store(volume.min(100), Release);
+    FOLLOW.store(follow != 0, Release);
+}
+#[no_mangle]
+pub extern "C" fn rv_tone() {
+    TONE.store(true, Release);
+}
+/// # Safety
+/// El llamador proporciona un búfer de escritura válido de al menos cap bytes.
+#[no_mangle]
+pub unsafe extern "C" fn rv_state(ptr: *mut u8, cap: usize) -> usize {
+    let s = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if ptr.is_null() || cap < s.len() {
+        return 0;
+    }
+    std::ptr::copy_nonoverlapping(s.as_ptr(), ptr, s.len());
+    s.len()
+}

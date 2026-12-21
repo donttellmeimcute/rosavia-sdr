@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'radio.dart';
 import 'scope.dart';
+import 'spectrum.dart';
+import 'waterfall.dart';
+import 'memories.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -86,13 +89,31 @@ class _ConsoleState extends State<Console> {
   late final AppLifecycleListener lifecycle;
   late String ip = widget.prefs.getString('ip') ?? '192.168.2.1';
   late int hz = widget.prefs.getInt('hz') ?? 100000000;
+  late int threshold = (widget.prefs.getInt('sql') ?? -120).clamp(-120, -10);
   late int volume = widget.prefs.getInt('volume') ?? 35;
   late bool follow = widget.prefs.getBool('follow') ?? true;
   bool mute = false, busy = false, stopping = false;
-  int step = 12500;
+  static const steps = [
+    100,
+    500,
+    1000,
+    2500,
+    5000,
+    6250,
+    10000,
+    12500,
+    25000,
+    50000,
+    100000,
+    1000000,
+  ];
+  late int step = steps.contains(widget.prefs.getInt('step'))
+      ? widget.prefs.getInt('step')!
+      : 12500;
+  bool expanded = false;
   Timer? timer;
   Map<String, dynamic> report = {};
-  List<List<int>> rows = [];
+  late final scope = Spectrum(ScopeSettings.load(widget.prefs));
   int get tuned => report['hz'] ?? hz;
   int get center =>
       report['center'] ?? (hz + 1200000).clamp(70000000, 6000000000);
@@ -118,6 +139,9 @@ class _ConsoleState extends State<Console> {
       return follow
           ? 'Esperando una asignación de voz en claro.'
           : 'Seguimiento pausado. Solo se recibe el canal de control.';
+    }
+    if (report['squelched'] == true) {
+      return 'Señal por debajo del umbral de $threshold dBFS.';
     }
     if (mode.contains('Buscando')) {
       return 'Se abrirá el audio cuando se reconozca una señal.';
@@ -153,6 +177,7 @@ class _ConsoleState extends State<Console> {
   }
 
   void apply() {
+    widget.radio.squelch(threshold);
     widget.radio.set(hz, mute ? 0 : volume, follow);
   }
 
@@ -160,7 +185,7 @@ class _ConsoleState extends State<Console> {
     if (next < 70000000 || next > 6000000000) return;
     setState(() {
       hz = next;
-      rows = [];
+      scope.reset();
       report = {if (busy) 'mode': 'Sintonizando…'};
     });
     widget.prefs.setInt('hz', hz);
@@ -170,19 +195,29 @@ class _ConsoleState extends State<Console> {
   void refresh() {
     final data = widget.radio.read();
     if (!mounted || data.isEmpty) return;
+    if (data['running'] == true && data['base'] != null && data['base'] != hz) {
+      return;
+    }
+    if (data['seq'] != null &&
+        data['seq'] == report['seq'] &&
+        data['running'] == true) {
+      return;
+    }
     setState(() {
       busy = data['running'] == true;
       if (!busy) {
         stopping = false;
         timer?.cancel();
-        rows = [];
+        scope.reset();
       }
       final b = data['bins'];
       if (b is List && b.isNotEmpty) {
-        rows = [
-          b.cast<int>(),
-          if (data['center'] == report['center']) ...rows.take(53),
-        ];
+        scope.push(
+          b,
+          data['seq'] ?? scope.sequence + 1,
+          data['center'] ?? center,
+          data['hz'] ?? hz,
+        );
       }
       report = data;
     });
@@ -200,10 +235,10 @@ class _ConsoleState extends State<Console> {
       });
       return;
     }
-    timer = Timer.periodic(const Duration(milliseconds: 100), (_) => refresh());
+    timer = Timer.periodic(const Duration(milliseconds: 60), (_) => refresh());
     setState(() {
       busy = true;
-      rows = [];
+      scope.reset();
       report = {'mode': 'Conectando…'};
     });
   }
@@ -299,7 +334,7 @@ class _ConsoleState extends State<Console> {
   );
   Widget card(Widget child) => Container(
     width: double.infinity,
-    padding: const EdgeInsets.all(19),
+    padding: const EdgeInsets.all(16),
     decoration: BoxDecoration(
       color: Colors.white,
       border: Border.all(color: edge),
@@ -354,7 +389,16 @@ class _ConsoleState extends State<Console> {
           ),
         ),
       ),
+      IconButton(
+        tooltip: 'Memorias',
+        icon: const Icon(Icons.bookmarks_outlined, color: rose),
+        onPressed: () async {
+          final next = await memories(context, widget.prefs, hz);
+          if (mounted && next != null) tune(next);
+        },
+      ),
       TextButton.icon(
+        style: TextButton.styleFrom(disabledForegroundColor: mint),
         onPressed: busy ? null : () => edit(address: true),
         icon: Icon(
           busy ? Icons.wifi_rounded : Icons.settings_input_antenna_rounded,
@@ -433,62 +477,38 @@ class _ConsoleState extends State<Console> {
                 child: DropdownButtonHideUnderline(
                   child: DropdownButton<int>(
                     isExpanded: true,
-                    selectedItemBuilder: (context) =>
-                        [
-                              100,
-                              500,
-                              1000,
-                              2500,
-                              6250,
-                              12500,
-                              25000,
-                              100000,
-                              1000000,
-                            ]
-                            .map(
-                              (v) => Center(
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    stepLabel(v),
-                                    style: const TextStyle(
-                                      color: ink,
-                                      fontSize: 14,
-                                    ),
-                                  ),
+                    selectedItemBuilder: (context) => steps
+                        .map(
+                          (v) => Center(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                stepLabel(v),
+                                style: const TextStyle(
+                                  color: ink,
+                                  fontSize: 14,
                                 ),
                               ),
-                            )
-                            .toList(),
+                            ),
+                          ),
+                        )
+                        .toList(),
                     value: step,
                     alignment: Alignment.center,
-                    items:
-                        [
-                              100,
-                              500,
-                              1000,
-                              2500,
-                              6250,
-                              12500,
-                              25000,
-                              100000,
-                              1000000,
-                            ]
-                            .map(
-                              (v) => DropdownMenuItem(
-                                value: v,
-                                child: Text(
-                                  stepLabel(v),
-                                  style: const TextStyle(
-                                    color: ink,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                              ),
-                            )
-                            .toList(),
+                    items: steps
+                        .map(
+                          (v) => DropdownMenuItem(
+                            value: v,
+                            child: Text(
+                              stepLabel(v),
+                              style: const TextStyle(color: ink, fontSize: 14),
+                            ),
+                          ),
+                        )
+                        .toList(),
                     onChanged: (v) => setState(() {
                       step = v!;
+                      widget.prefs.setInt('step', step);
                     }),
                   ),
                 ),
@@ -579,7 +599,49 @@ class _ConsoleState extends State<Console> {
             Text(mute ? '0 %' : '$volume %', style: small),
           ],
         ),
-        const Divider(color: edge, height: 24),
+        const Divider(color: edge, height: 22),
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Silenciamiento AM / FM',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+              ),
+            ),
+            Text(
+              threshold == -120 ? 'Desactivado' : '$threshold dBFS',
+              style: small,
+            ),
+          ],
+        ),
+        Row(
+          children: [
+            IconButton(
+              tooltip: 'Desactivar silenciamiento',
+              icon: const Icon(Icons.noise_control_off_rounded, color: rose),
+              onPressed: () {
+                setState(() => threshold = -120);
+                widget.prefs.setInt('sql', threshold);
+                widget.radio.squelch(threshold);
+              },
+            ),
+            Expanded(
+              child: Slider(
+                min: -120,
+                max: -10,
+                divisions: 110,
+                value: threshold.toDouble(),
+                label: threshold == -120 ? 'Desactivado' : '$threshold dBFS',
+                onChanged: (v) {
+                  setState(() => threshold = v.round());
+                  widget.radio.squelch(threshold);
+                },
+                onChangeEnd: (_) => widget.prefs.setInt('sql', threshold),
+              ),
+            ),
+          ],
+        ),
+        const Divider(color: edge, height: 20),
         Row(
           children: [
             const Expanded(
@@ -660,122 +722,96 @@ class _ConsoleState extends State<Console> {
       ],
     ),
   );
-  Widget spectrum(bool wide) => card(
-    Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        headingRow(
-          'Espectro',
-          Icons.waves_rounded,
-          action: const Text('6 MHz', style: small),
-        ),
-        const SizedBox(height: 16),
-        LayoutBuilder(
-          builder: (context, c) => GestureDetector(
-            onTapUp: !busy
-                ? null
-                : (e) {
-                    final f =
-                        center +
-                        ((e.localPosition.dx / c.maxWidth - .5) * 6000000)
-                            .round();
-                    tune(hz + ((f - hz) / step).round() * step);
-                  },
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                RepaintBoundary(
-                  child: CustomPaint(
-                    size: Size(c.maxWidth, wide ? 290 : 205),
-                    painter: Scope(rows, center, hz, tuned, wide),
-                  ),
-                ),
-                if (rows.isEmpty)
-                  chip(
-                    busy ? 'Esperando muestras' : 'Sin conexión al receptor',
-                    dim,
-                  ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 15,
-          runSpacing: 5,
-          children: [
-            for (final (name, color) in [
-              ('Sintonía', rose),
-              ('Voz P25', const Color(0xff087d75)),
-            ])
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.circle, size: 9, color: color),
-                  const SizedBox(width: 6),
-                  Text(name, style: small),
-                ],
-              ),
-          ],
-        ),
-      ],
-    ),
+  Widget spectrum(double height) => Waterfall(
+    data: scope,
+    base: hz,
+    tuned: tuned,
+    center: center,
+    step: step,
+    busy: busy,
+    expanded: expanded,
+    height: height,
+    tune: tune,
+    expand: () => setState(() => expanded = !expanded),
+    prefs: widget.prefs,
   );
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final wide = constraints.maxWidth >= 790;
-          const gap = SizedBox(height: 16);
-          return SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(
-              wide ? 30 : 14,
-              16,
-              wide ? 30 : 14,
-              25,
-            ),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1140),
-                child: Column(
-                  children: [
-                    header(),
-                    const SizedBox(height: 20),
-                    if (wide)
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            flex: 4,
-                            child: Column(
-                              children: [tuning(), gap, controls()],
+  Widget build(BuildContext context) => PopScope(
+    canPop: !expanded,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop && expanded) setState(() => expanded = false);
+    },
+    child: Scaffold(
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            if (expanded) {
+              return SingleChildScrollView(
+                padding: const EdgeInsets.all(10),
+                child: spectrum(constraints.maxHeight - 20),
+              );
+            }
+            final wide = constraints.maxWidth >= 790;
+            final viewHeight = wide
+                ? (constraints.maxHeight - 421).clamp(320.0, 820.0)
+                : 310.0;
+            const gap = SizedBox(height: 14);
+            return SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                wide ? 22 : 12,
+                14,
+                wide ? 22 : 12,
+                18,
+              ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1850),
+                  child: Column(
+                    children: [
+                      header(),
+                      const SizedBox(height: 16),
+                      if (wide)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SizedBox(
+                              width: (constraints.maxWidth * .3).clamp(
+                                302.0,
+                                385.0,
+                              ),
+                              child: Column(
+                                children: [tuning(), gap, controls()],
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 18),
-                          Expanded(
-                            flex: 6,
-                            child: Column(
-                              children: [spectrum(true), gap, status()],
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: Column(
+                                children: [
+                                  card(spectrum(viewHeight)),
+                                  gap,
+                                  status(),
+                                ],
+                              ),
                             ),
-                          ),
-                        ],
-                      )
-                    else ...[
-                      tuning(),
-                      gap,
-                      status(),
-                      gap,
-                      spectrum(false),
-                      gap,
-                      controls(),
+                          ],
+                        )
+                      else ...[
+                        tuning(),
+                        gap,
+                        card(spectrum(viewHeight)),
+                        gap,
+                        status(),
+                        gap,
+                        controls(),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     ),
   );

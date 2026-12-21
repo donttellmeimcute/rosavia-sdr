@@ -8,6 +8,7 @@ abstract interface class Receiver {
   void stop();
   void set(int hz, int volume, bool follow);
   void tone();
+  void squelch(int db);
   Map<String, dynamic> read();
   void dispose();
 }
@@ -27,6 +28,10 @@ class PlutoRadio implements Receiver {
         Void Function(Int64, Uint32, Int32),
         void Function(int, int, int)
       >('rv_set');
+  late final _sql = _lib
+      .lookupFunction<Void Function(Int32), void Function(int)>('rv_sql');
+  @override
+  void squelch(int db) => _sql(db);
   late final _tone = _lib.lookupFunction<Void Function(), void Function()>(
     'rv_tone',
   );
@@ -38,7 +43,8 @@ class PlutoRadio implements Receiver {
         UintPtr Function(Pointer<Uint8>, UintPtr),
         int Function(Pointer<Uint8>, int)
       >('rv_state');
-  final _buf = calloc<Uint8>(8192);
+  static const capacity = 32768;
+  final _buf = calloc<Uint8>(capacity);
   @override
   bool start(int address, int hz) => _start(address, hz) == 1;
   @override
@@ -49,7 +55,7 @@ class PlutoRadio implements Receiver {
   void set(int hz, int volume, bool follow) => _set(hz, volume, follow ? 1 : 0);
   @override
   Map<String, dynamic> read() {
-    final n = _read(_buf, 8192);
+    final n = _read(_buf, capacity);
     return n == 0
         ? {}
         : jsonDecode(utf8.decode(_buf.asTypedList(n))) as Map<String, dynamic>;

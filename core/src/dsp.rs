@@ -83,48 +83,62 @@ impl Channel {
     }
 }
 
+/// Una columna por cada cuatro bins Hann. Promediar potencia antes del
+/// logaritmo, y conservar el máximo en frecuencia para portadoras estrechas.
 pub struct Analyzer {
     fft: Arc<dyn Fft<f32>>,
-    bins: Vec<f32>,
+    window: Vec<f32>,
+    work: Vec<C>,
+    scratch: Vec<C>,
+    power: Vec<f32>,
+    frames: usize,
 }
 impl Analyzer {
     pub fn new(n: usize) -> Self {
+        assert!(n > 0 && n % 8 == 0 && n <= N);
+        let fft = FftPlanner::new().plan_fft_forward(n);
         Self {
-            fft: FftPlanner::new().plan_fft_forward(n),
-            bins: vec![0.; n],
+            scratch: vec![C::default(); fft.get_inplace_scratch_len()],
+            fft,
+            window: (0..n)
+                .map(|i| (1. - (i as f32 * TAU / n as f32).cos()) / n as f32)
+                .collect(),
+            work: vec![C::default(); n],
+            power: vec![0.; n],
+            frames: 0,
         }
     }
-    pub fn measure(&mut self, raw: &[C]) -> &[f32] {
-        let n = self.bins.len();
-        let mut a: Vec<_> = raw[..n]
-            .iter()
-            .enumerate()
-            .map(|(i, v)| *v * (1. - (i as f32 * TAU / n as f32).cos()) / (n as f32))
-            .collect();
-        self.fft.process(&mut a);
-        a.rotate_left(n / 2);
-        for (b, x) in self.bins.iter_mut().zip(a) {
-            *b = 0.7 * *b + 0.3 * x.norm_sqr();
-        }
-        &self.bins
+    pub fn clear(&mut self) {
+        self.power.fill(0.);
+        self.frames = 0;
     }
-    pub fn plot(&mut self, raw: &[C]) -> Vec<u8> {
-        // Ganancia, antena y ruido de banda cambian entre radios. El nivel de
-        // RX se conserva en dBFS. Solo el contraste del dibujo es relativo.
-        let levels: Vec<f32> = self
-            .measure(raw)
-            .chunks(16)
-            .map(|s| 10. * s.iter().copied().fold(1e-15, f32::max).log10())
-            .collect();
-        let mut sorted = levels.clone();
-        let floor = *sorted
-            .select_nth_unstable_by(levels.len() / 2, f32::total_cmp)
-            .1;
-        let span = (levels.iter().copied().fold(floor, f32::max) - floor).clamp(18., 42.);
-        levels
-            .iter()
-            .map(|&db| (27. + 156. * (db - floor) / span).clamp(0., 205.) as u8)
-            .collect()
+    pub fn measure(&mut self, raw: &[C]) {
+        for ((v, x), w) in self.work.iter_mut().zip(raw).zip(&self.window) {
+            *v = *x * *w;
+        }
+        self.fft
+            .process_with_scratch(&mut self.work, &mut self.scratch);
+        for (b, x) in self.power.iter_mut().zip(&self.work) {
+            *b += x.norm_sqr();
+        }
+        self.frames += 1;
+    }
+    /// 0 = -128 dBFS, 255 = -0,5 dBFS. El color se elige en pantalla,
+    /// así se puede volver a dibujar el historial sin perder los niveles.
+    pub fn take_row(&mut self) -> Vec<u8> {
+        if self.frames == 0 {
+            return Vec::new();
+        }
+        let half = self.power.len() / 2;
+        let mut row = Vec::with_capacity(half / 2);
+        for side in [&self.power[half..], &self.power[..half]] {
+            row.extend(side.chunks_exact(4).map(|s| {
+                let peak = s.iter().copied().fold(0., f32::max) / self.frames as f32;
+                (256. + 20. * peak.max(1e-14).log10()).round() as u8
+            }));
+        }
+        self.clear();
+        row
     }
 }
 

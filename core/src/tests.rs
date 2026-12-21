@@ -80,15 +80,28 @@ fn trunking_crc_and_inversion() {
 }
 
 #[test]
-fn spectrum_tracks_gain_without_clipping() {
-    let mut fft = crate::dsp::Analyzer::new(8192);
-    for gain in [0.001, 0.9] {
-        let raw: Vec<_> = (0..8192)
-            .map(|j| C::from_polar(gain, j as f32 * TAU / 8.))
+fn spectrum_resolves_nearby_tones_and_resets() {
+    let mut fft = crate::dsp::Analyzer::new(16384);
+    for gain in [0.001_f32, 0.5] {
+        let raw: Vec<_> = (0..16384)
+            .map(|j| {
+                C::from_polar(gain, j as f32 * TAU / 8.)
+                    + C::from_polar(gain * 0.5, j as f32 * TAU * 2064. / 16384.)
+            })
             .collect();
-        let points = fft.plot(&raw);
-        assert_eq!(points.len(), 512);
-        assert!(points[320] > 150);
-        assert!(points.iter().filter(|v| **v < 80).count() > 450);
+        for _ in 0..5 {
+            fft.measure(&raw);
+        }
+        let points = fft.take_row();
+        assert_eq!(points.len(), 4096);
+        let level = 256. + 40. * gain.log10();
+        assert!((points[2560] as f32 - level).abs() < 1.);
+        assert!((points[2564] as f32 - level + 12.).abs() < 1.);
+        assert!(points[2562] as f32 + 40. < level);
+        assert!(fft.take_row().is_empty());
+        fft.measure(&raw);
+        fft.clear();
+        fft.measure(&vec![C::default(); 16384]);
+        assert!(fft.take_row().iter().all(|x| *x == 0));
     }
 }

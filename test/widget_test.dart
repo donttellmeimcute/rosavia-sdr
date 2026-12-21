@@ -4,7 +4,7 @@ import 'package:rosavia/main.dart';
 import 'package:rosavia/radio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class Fake implements Receiver {
+class TestRadio implements Receiver {
   int freq = 0;
   bool active = false, follow = true;
   @override
@@ -22,6 +22,8 @@ class Fake implements Receiver {
 
   @override
   void tone() {}
+  @override
+  void squelch(int db) {}
   @override
   void stop() {
     active = false;
@@ -54,7 +56,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       SharedPreferences.setMockInitialValues({});
-      final rx = Fake();
+      final rx = TestRadio();
       await tester.pumpWidget(
         Rosavia(rx, await SharedPreferences.getInstance()),
       );

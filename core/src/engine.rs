@@ -10,12 +10,35 @@ use rustfft::num_complex::Complex32 as C;
 use serde_json::json;
 use std::{
     net::Ipv4Addr,
-    sync::atomic::{AtomicBool, AtomicI64, Ordering},
+    sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering},
 };
 pub static STOP: AtomicBool = AtomicBool::new(false);
 pub static FREQ: AtomicI64 = AtomicI64::new(0);
 pub static FOLLOW: AtomicBool = AtomicBool::new(true);
 pub static TONE: AtomicBool = AtomicBool::new(false);
+pub static SQL: AtomicI32 = AtomicI32::new(-120);
+
+#[derive(Default)]
+struct Gate {
+    hold: u8,
+    muted: bool,
+}
+impl Gate {
+    // Mantener 160 ms para evitar cortes entre sílabas.
+    fn allow(&mut self, db: f32, threshold: i32) -> bool {
+        if threshold <= -120 {
+            *self = Self::default();
+            return true;
+        }
+        if db >= threshold as f32 {
+            self.hold = 8;
+        } else if self.hold > 0 {
+            self.hold -= 1;
+        }
+        self.muted = self.hold == 0;
+        !self.muted
+    }
+}
 const LIMIT: i64 = 2_550_000;
 fn center(hz: i64) -> i64 {
     (hz + 1_200_000).min(6_000_000_000)
@@ -34,6 +57,7 @@ struct Session {
     plan: Plan,
     call: Option<Call>,
     analog: Analog,
+    gate: Gate,
     tick: u64,
     hold: u64,
     cc_until: u64,
@@ -55,6 +79,7 @@ impl Session {
             primary: Channel::new(base - lo),
             decoder: Decoder::default(),
             analog: Analog::default(),
+            gate: Gate::default(),
             tick: 0,
             hold: 0,
             cc_until: 0,
@@ -76,6 +101,7 @@ impl Session {
         self.primary = Channel::new(self.base - lo);
         self.decoder = Decoder::default();
         self.analog = Analog::default();
+        self.gate = Gate::default();
         self.skip = 5;
         Ok(())
     }
@@ -148,8 +174,11 @@ impl Session {
                     Mode::Wide => "FM comercial",
                     Mode::Quiet => "Buscando señal",
                 };
-                pcm = samples;
+                if self.gate.allow(self.level, SQL.load(Ordering::Relaxed)) {
+                    pcm = samples;
+                }
             } else {
+                self.gate = Gate::default();
                 self.analog = Analog::default();
             }
         }
@@ -217,11 +246,11 @@ impl Session {
         }
         Ok(pcm)
     }
-    fn snapshot(&self, bins: Vec<u8>) -> String {
+    fn snapshot(&self, bins: Vec<u8>, seq: u64) -> String {
         json!({"running":true,"mode":self.mode,"base":self.base,"center":self.lo,
             "hz":self.call.as_ref().map_or(self.base,|c|c.hz),"db":self.level.round() as i32,
             "sync":self.sync,"control":self.control,"grants":self.grants,"voice":self.voice,
-            "bins":bins})
+            "squelched":self.call.is_none() && self.gate.muted,"seq":seq,"bins":bins})
         .to_string()
     }
 }
@@ -239,7 +268,7 @@ pub fn run(
     let speaker = if audio { Some(Speaker::new()?) } else { None };
     let mut radio = Pluto::open(ip, center(base))?;
     let mut session = Session::new(base);
-    let mut plot = Analyzer::new(8192);
+    let mut plot = Analyzer::new(16384);
     let mut raw = vec![C::default(); N];
     let mut count = 0;
     radio.prime()?;
@@ -248,6 +277,7 @@ pub fn run(
         if desired != base {
             base = desired;
             session = Session::new(base);
+            plot.clear();
             radio.tune(session.lo)?;
             if let Some(s) = &speaker {
                 s.clear()
@@ -255,7 +285,14 @@ pub fn run(
         }
         radio.read(&mut raw)?;
         count += 1;
+        let lo = session.lo;
+        let settling = session.skip > 0;
         let pcm = session.process(&mut radio, &raw)?;
+        if settling || lo != session.lo {
+            plot.clear();
+        } else {
+            plot.measure(&raw);
+        }
         if let Some(s) = &speaker {
             if let Some(err) = s.error.lock().unwrap().take() {
                 bail!("Salida de audio: {err}")
@@ -276,8 +313,26 @@ pub fn run(
             }
         }
         if count % 5 == 0 {
-            notify(session.snapshot(plot.plot(&raw)))
+            notify(session.snapshot(plot.take_row(), count / 5))
         }
     }
     radio.restore()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Gate;
+    #[test]
+    fn analog_gate_follows_threshold_with_hold() {
+        let mut g = Gate::default();
+        assert!(g.allow(-128., -120));
+        assert!(!g.allow(-71., -70));
+        assert!(g.allow(-70., -70));
+        for _ in 0..7 {
+            assert!(g.allow(-80., -70));
+        }
+        assert!(!g.allow(-80., -70));
+        assert!(g.allow(-80., -120));
+        assert!(!g.muted);
+    }
 }

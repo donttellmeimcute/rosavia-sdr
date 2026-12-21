@@ -1,7 +1,7 @@
 //! Frontera FFI. Las operaciones de red nunca se ejecutan en el hilo de Flutter.
 use crate::{
     audio::VOLUME,
-    engine::{run, FOLLOW, FREQ, STOP, TONE},
+    engine::{run, FOLLOW, FREQ, SQL, STOP, TONE},
 };
 use std::{
     net::Ipv4Addr,
@@ -58,6 +58,10 @@ pub extern "C" fn rv_set(hz: i64, volume: u32, follow: i32) {
     }
     VOLUME.store(volume.min(100), Release);
     FOLLOW.store(follow != 0, Release);
+}
+#[no_mangle]
+pub extern "C" fn rv_sql(db: i32) {
+    SQL.store(db.clamp(-120, -10), Release);
 }
 #[no_mangle]
 pub extern "C" fn rv_tone() {

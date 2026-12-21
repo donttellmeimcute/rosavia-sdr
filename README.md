@@ -16,9 +16,32 @@ Vista de demostración con señales simuladas. [Ver el panel de móvil](docs/mov
 4. Para P25 troncalizado, sintoniza un canal de control y deja activado **Seguir llamadas P25**. La aplicación aprende el plan de frecuencias de la señalización válida y usa la separación anunciada entre el canal de control y la voz. El indicador verde sigue la llamada. El marcador rosa conserva la sintonía de partida.
 5. Toca el espectro para cambiar la frecuencia inicial con el paso seleccionado. **Detener** cierra el flujo e intenta restaurar los ajustes de recepción anteriores. Si se pierde la conexión o se cierra el proceso de forma abrupta, verifica los ajustes del Pluto antes de reutilizarlo.
 
-El contador **Control** indica bloques de señalización P25 con CRC válido. **Saltos** cuenta las asignaciones seguidas y **Voz** los bloques de audio de 20 ms. Que haya señalización sin audio es normal. Se guardan en el dispositivo únicamente la dirección, la sintonía inicial, el volumen y la preferencia de seguimiento.
+El contador **Control** indica bloques de señalización P25 con CRC válido. **Saltos** cuenta las asignaciones seguidas y **Voz** los bloques de audio de 20 ms. Que haya señalización sin audio es normal. La dirección del receptor, la sintonía, el paso, el volumen, el umbral, las memorias y las preferencias de seguimiento y visualización se conservan localmente. La cascada solo permanece en memoria durante la sesión.
 
-## Alcance de la primera versión
+## Espectro y cascada
+
+El espectro superior muestra los niveles más recientes y la cascada guarda hasta 30 segundos de actividad. La señal más nueva aparece arriba. Las etiquetas de tiempo se refieren a la duración del flujo recibido. Los niveles son digitales en dBFS y dependen de la ganancia del receptor. No equivalen a una lectura calibrada en dBm.
+
+| Control | Uso |
+| --- | --- |
+| **+** y **−** del espectro | Amplía desde 1× hasta 16×, de 6 MHz a 375 kHz. También puedes girar la rueda sobre una señal. |
+| **Centrar sintonía** | Vuelve a la frecuencia activa después de arrastrar la vista horizontalmente. Desplazar y ampliar mantienen la frecuencia de recepción. |
+| Cursor o pulsación larga | Muestra la frecuencia bajo el cursor, su nivel y la antigüedad de la fila. Un toque breve cambia la sintonía según el paso elegido. |
+| **Pausar cascada** | Congela la imagen mientras continúan el audio, el seguimiento y la recepción. Al reanudar aparece el historial más reciente. |
+| **Ajustar cascada** | Elige Aurora, Océano, Rosa claro o Ámbar. Cambia el historial entre 6, 15 y 30 s. Activa el suavizado o conserva los máximos en una línea ámbar. |
+| **Ampliar espectro** | Dedica la pantalla a la gráfica. El mismo botón permite volver al panel. |
+
+Si una señal débil apenas se distingue, aumenta la sensibilidad o reduce el rango de contraste. Para comparar varias señales con la misma escala, desactiva **Nivel de fondo automático** y fija el mínimo. **Restablecer** recupera los ajustes iniciales de la gráfica.
+
+El motor calcula una FFT de 16.384 puntos con ventana Hann cada 20 ms. En cada fila promedia hasta cinco estimaciones de potencia y conserva el máximo de cada grupo de cuatro bins. El resultado contiene 4.096 columnas, unos 1,46 kHz por columna en 6 MHz. Al cambiar de frecuencia central, la aplicación inicia un historial nuevo para mantener alineadas las señales.
+
+## Memorias y audio
+
+- Abre el icono **Memorias** en la parte superior para guardar la frecuencia inicial con un nombre. Durante una llamada P25 se guarda el canal de control. Toca una memoria para volver a ella.
+- **Silenciamiento AM / FM** mantiene el audio analógico cerrado cuando el nivel cae por debajo del umbral. El extremo izquierdo lo desactiva. El seguimiento P25 funciona independientemente de este ajuste.
+- Los botones **+** y **−** junto a la frecuencia ajustan la sintonía. Los del espectro solo cambian el zoom.
+
+## Alcance
 
 - P25 fase 1 FDMA con voz IMBE y seguimiento de una llamada de grupo a la vez. Se descartan anuncios de datos y canales vecinos. La reproducción digital espera confirmación de voz en claro. No se descifran llamadas.
 - Cuando ambas portadoras caben en la ventana útil de 5,1 MHz se demodulan en paralelo. Si no caben, el oscilador de recepción cambia de frecuencia y regresa al terminar o al agotarse el tiempo de espera. En ese intervalo pueden perderse otras asignaciones. Se ignoran saltos mayores de 50 MHz y canales sin plan identificado.

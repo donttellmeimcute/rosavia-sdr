@@ -1,5 +1,5 @@
-Rosavia SDR 0.4.0
-https://github.com/donttellmeimcute/rosavia-sdr/tree/v0.4.0
+Rosavia SDR 0.5.0
+https://github.com/donttellmeimcute/rosavia-sdr/tree/v0.5.0
 
 Rust components included in this application
 
@@ -293,3 +293,14 @@ cpal-0.18.2
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+
+Native TETRA / TETRAPOL components
+Adapted for Rosavia SDR, December 2026. See core/native in the corresponding source tree.
+osmo-tetra (AGPL-3.0-or-later) · notices/osmo-tetra.txt
+tetrapol-kit (GPL-2.0-or-later) · notices/tetrapol-kit.txt
+tetrapol-rpcelp (GPL-3.0) · notices/tetrapol-rpcelp.txt
+TETRA speech reference codec · ETSI EN 300 395-2 V1.3.1
+https://www.etsi.org/deliver/etsi_en/300300_300399/30039502/01.03.01_60/en_30039502v010301p0.zip
+Source, adaptations and build instructions
+https://github.com/donttellmeimcute/rosavia-sdr/tree/v0.5.0

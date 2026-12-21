@@ -123,6 +123,9 @@ class _ConsoleState extends State<Console> {
     'NXDN 4800',
     'NXDN 9600',
     'YSF',
+    'TETRA TMO',
+    'TETRAPOL UHF',
+    'TETRA DMO',
   ];
   static const narrow = [
     0,
@@ -163,6 +166,8 @@ class _ConsoleState extends State<Console> {
       ? 200000
       : rxMode == 7
       ? 6250
+      : rxMode == 10 || rxMode == 12
+      ? 25000
       : 12500;
   int savedWidth() => widths.contains(widget.prefs.getInt('bw.$rxMode'))
       ? widget.prefs.getInt('bw.$rxMode')!
@@ -187,6 +192,15 @@ class _ConsoleState extends State<Console> {
     }
     if (mode.contains('protegida')) {
       return 'El audio protegido permanece en silencio.';
+    }
+    if (mode.startsWith('TETRAPOL') && (report['scr'] ?? -1) >= 0) {
+      return "UHF · SCR ${report['scr']}. ${mode.contains('sin confirmar') ? 'Se espera el inicio de una llamada en claro.' : 'Recepción de bajada.'}";
+    }
+    if (mode.startsWith('TETRA TMO') && (report['slot'] ?? 0) > 0) {
+      return "Ranura ${report['slot']} · Selección automática de voz TMO.";
+    }
+    if (mode.startsWith('TETRA DMO')) {
+      return 'Canal A · Comunicación directa de grupo.';
     }
     if (mode.contains('TDMA')) {
       return 'Se detectó fase 2. Esta versión reproduce P25 fase 1.';

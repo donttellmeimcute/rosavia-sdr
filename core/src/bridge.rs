@@ -64,7 +64,7 @@ pub extern "C" fn rv_set(hz: i64, volume: u32, follow: i32) {
 }
 #[no_mangle]
 pub extern "C" fn rv_filter(mode: u32, width: u32) {
-    if mode <= 9
+    if mode <= 12
         && (width == 0
             || if mode == 3 {
                 (60000..=200000).contains(&width)

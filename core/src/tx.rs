@@ -104,6 +104,7 @@ pub(crate) enum Encoder {
     Dmr(Box<Dmr>),
     Nxdn(Box<crate::nxdn::Nxdn>),
     Ysf(Box<crate::ysf::Ysf>),
+    Dmo(Box<crate::dmo::Dmo>),
 }
 impl Encoder {
     pub(crate) fn new(v: &Value) -> Result<Self> {
@@ -129,6 +130,12 @@ impl Encoder {
                 },
                 v["call"].as_str().unwrap_or(""),
             )?)),
+            Some("DMO") => Self::Dmo(Box::new(crate::dmo::Dmo::new(
+                get("id", 0xffffff)? as u32,
+                get("group", 0xffffff)? as u32,
+                get("mcc", 1023)? as u32,
+                get("mnc", 16383)? as u32,
+            )?)),
             Some("M17") => Self::M17(Box::new(M17::new(
                 v["call"].as_str().unwrap_or(""),
                 get("can", 15)? as u8,
@@ -151,7 +158,7 @@ impl Encoder {
         match self {
             Self::P25(_) => 8640,
             Self::M17(_) => 1920,
-            Self::Dmr(_) => 2880,
+            Self::Dmr(_) | Self::Dmo(_) => 2880,
             Self::Nxdn(c) => c.samples(),
             Self::Ysf(_) => 4800,
             _ => 960,
@@ -176,6 +183,7 @@ impl Encoder {
             Self::Dmr(m) => m.voice(&pcm()),
             Self::Nxdn(m) => m.voice(&pcm()),
             Self::Ysf(m) => m.voice(&pcm()),
+            Self::Dmo(_) => bail!("DMO requiere muestras complejas"),
         }
     }
 }
@@ -185,6 +193,21 @@ struct Wave {
     am: bool,
 }
 impl Wave {
+    fn iq_block(&mut self, signal: &mut VecDeque<C>, bytes: &mut Vec<u8>) {
+        const UPSAMPLE: usize = FS / 48000;
+        bytes.clear();
+        for v in signal.drain(..480) {
+            for i in 1..=UPSAMPLE {
+                let z = self.phase + (v - self.phase) * (i as f32 / UPSAMPLE as f32);
+                for a in [z.re, z.im] {
+                    bytes.extend_from_slice(
+                        &(((a.clamp(-1., 1.) * 2047.) as i16) << 4).to_le_bytes(),
+                    );
+                }
+            }
+            self.phase = v;
+        }
+    }
     fn block(&mut self, signal: &mut VecDeque<f32>, bytes: &mut Vec<u8>) {
         const UPSAMPLE: usize = FS / 48000;
         bytes.clear();
@@ -230,13 +253,18 @@ pub(crate) fn run(ip: Ipv4Addr, settings: Value, notify: impl Fn(String)) -> Res
     let mut wave = Wave {
         am: matches!(codec, Encoder::Am),
         prev: 0.,
-        phase: C::new(1., 0.),
+        phase: if matches!(codec, Encoder::Dmo(_)) {
+            C::default()
+        } else {
+            C::new(1., 0.)
+        },
     };
     let mut radio: Option<TxRadio> = None;
     let (_stream, rx, rate) = microphone().context("No se pudo abrir el micrófono")?;
     let result = (|| -> Result<()> {
         let mut samples = VecDeque::new();
         let mut output = VecDeque::new();
+        let mut iq = VecDeque::new();
         let mut packed = Vec::with_capacity(FS / 25);
         let mut filter = Filter::new(97, 3100., 48000.);
         let mut clock = 0u32;
@@ -247,7 +275,7 @@ pub(crate) fn run(ip: Ipv4Addr, settings: Value, notify: impl Fn(String)) -> Res
         let mut audio_time = start;
         let mut deadline = None;
         while held() {
-            if output.len() < 480 {
+            if output.len() < 480 && iq.len() < 480 {
                 while samples.len() < codec.frame_len() && held() {
                     match rx.recv_timeout(Duration::from_millis(20)) {
                         Ok(Ok(chunk)) => {
@@ -278,14 +306,23 @@ pub(crate) fn run(ip: Ipv4Addr, settings: Value, notify: impl Fn(String)) -> Res
                 let filtered =
                     filter.run(&samples.drain(..codec.frame_len()).collect::<Vec<_>>(), 1);
                 if live {
-                    output.extend(codec.modulate(&filtered)?);
+                    if let Encoder::Dmo(dmo) = &mut codec {
+                        let pcm = std::array::from_fn(|i| (filtered[6 * i].re * 29000.) as i16);
+                        iq.extend(dmo.voice(&pcm));
+                    } else {
+                        output.extend(codec.modulate(&filtered)?);
+                    }
                     if radio.is_none() {
                         radio = Some(TxRadio::open(ip, hz, attenuation, held)?);
                     }
                 }
             }
             if let Some(tx) = radio.as_mut() {
-                wave.block(&mut output, &mut packed);
+                if !iq.is_empty() {
+                    wave.iq_block(&mut iq, &mut packed);
+                } else {
+                    wave.block(&mut output, &mut packed);
+                }
                 if !held() {
                     break;
                 }

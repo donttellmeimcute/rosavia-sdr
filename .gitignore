@@ -56,3 +56,4 @@ app.*.map.json
 .env*
 receptor.local.json
 /android/.kotlin/
+/core/native/etsi/

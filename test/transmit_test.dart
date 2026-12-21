@@ -39,7 +39,14 @@ void main() {
       expect(radio.filterWidth, 150000);
       await select('Modo RX', 'P25');
       expect(radio.filterWidth, 8000);
+      await select('Modo RX', 'TETRA TMO');
+      expect(radio.filterMode, 10);
+      await select('Modo RX', 'TETRAPOL UHF');
+      expect(radio.filterMode, 11);
+      await select('Modo RX', 'TETRA DMO');
+      expect(radio.filterMode, 12);
       await press(find.text('TX'));
+      expect(find.text("TETRAPOL UHF"), findsNothing);
       expect(find.text('Bloqueado'), findsOneWidget);
       await press(find.text('Habilitar PTT'));
       expect(find.text('Habilitar'), findsNothing);
@@ -47,6 +54,7 @@ void main() {
         ('P25 fase 1', 'P25-nac'),
         ('M17', 'M17-call'),
         ('DMR simplex', 'DMR-color'),
+        ('TETRA DMO', 'DMO-mnc'),
         ('NXDN 4800', 'NX48-ran'),
         ('NXDN 9600', 'NX96-ran'),
         ('YSF V/D 1', 'YSF1-call'),
@@ -98,6 +106,33 @@ void main() {
       expect(find.text('Bloqueado'), findsOneWidget);
       await third.up();
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await select('tx-mode', 'TETRA DMO');
+      for (final (name, value) in [
+        ('hz', '430.5'),
+        ('id', '100'),
+        ('group', '70100'),
+        ('mcc', '1'),
+        ('mnc', '16384'),
+      ]) {
+        await t.enterText(find.byKey(ValueKey('DMO-$name')), value);
+      }
+      await press(find.text('Habilitar PTT'));
+      expect(find.text('Habilitar'), findsNothing);
+      await t.enterText(find.byKey(const ValueKey('DMO-mnc')), '12');
+      await press(find.text('Habilitar PTT'));
+      await press(find.text('Habilitar'));
+      final gesture = await hold();
+      final req = radio.txRequests.last;
+      expect(req['mode'], 'DMO');
+      expect(req['hz'], 430500000);
+      expect(req['id'], 100);
+      expect(req['group'], 70100);
+      expect(req['mcc'], 1);
+      expect(req['mnc'], 12);
+      await gesture.moveBy(const Offset(-480, -180));
+      await t.pump(const Duration(milliseconds: 150));
+      expect(radio.active, false);
+      await gesture.up();
       await t.pumpWidget(const SizedBox.shrink());
     });
   }

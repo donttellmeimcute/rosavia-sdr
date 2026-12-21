@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['core/**', 'lib/**', 'ios/**', 'pubspec.*', 'tool/build_ios.sh', '.github/workflows/ios.yml']
+    paths: ['core/**', 'lib/**', 'ios/**', 'pubspec.*', 'tool/build_ios.sh', 'tool/codec.py', 'notices/**', '.github/workflows/ios.yml']
 permissions:
   contents: read
 jobs:

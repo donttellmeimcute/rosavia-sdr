@@ -60,6 +60,9 @@ struct Session {
     dmr: crate::dmr::Receiver,
     nx: [crate::nxdn::Receiver; 2],
     ysf: crate::ysf::Receiver,
+    mobile: crate::mobile::Receiver,
+    dmo: crate::dmo::Listener,
+    tetra_filter: crate::dsp::Filter,
     active_width: u32,
     decoder: Decoder,
     plan: Plan,
@@ -89,6 +92,9 @@ impl Session {
             m17: Default::default(),
             dmr: Default::default(),
             ysf: Default::default(),
+            mobile: Default::default(),
+            dmo: Default::default(),
+            tetra_filter: crate::dsp::Filter::new(129, 12500., 48000.),
             nx: [false, true].map(crate::nxdn::Receiver::new),
             active_width: 12500,
             decoder: Decoder::default(),
@@ -115,6 +121,17 @@ impl Session {
         self.primary
             .set_width(if mode == 7 && width == 0 { 6250 } else { width });
         self.ysf = Default::default();
+        self.mobile = Default::default();
+        self.dmo = Default::default();
+        self.tetra_filter = crate::dsp::Filter::new(
+            129,
+            if width == 0 || width > 30000 {
+                12500.
+            } else {
+                width as f32 * 0.5
+            },
+            48000.,
+        );
         self.nx = [false, true].map(crate::nxdn::Receiver::new);
         self.analog = Analog::configured(mode, width);
         self.m17 = Default::default();
@@ -144,6 +161,10 @@ impl Session {
         let (rx, width) = (self.filter >> 24, self.filter & 0xffffff);
         self.active_width = if width != 0 {
             width
+        } else if matches!(rx, 10 | 12)
+            || (rx == 0 && now <= self.hold && self.mode.starts_with("TETRA "))
+        {
+            25000
         } else if rx == 7 || (rx == 0 && now <= self.hold && self.mode.starts_with("NXDN 4800")) {
             6250
         } else {
@@ -223,6 +244,35 @@ impl Session {
                     pcm = voice;
                 }
             }
+            if matches!(rx, 0 | 10 | 11 | 12) && self.call.is_none() && now > self.cc_until {
+                let mut selected = None;
+                if rx != 11 {
+                    let wide_iq = self.tetra_filter.run(&self.primary.band, 1);
+                    if matches!(rx, 10 | 12) {
+                        self.level = 10.
+                            * (wide_iq.iter().map(|v| v.norm_sqr()).sum::<f32>() / 960. + 1e-14)
+                                .log10();
+                    }
+                    if rx != 12 {
+                        selected = self.mobile.push(true, &wide_iq);
+                    }
+                    if rx != 10 && selected.is_none() {
+                        selected = self.dmo.push(&wide_iq);
+                    }
+                }
+                if matches!(rx, 0 | 11) && selected.is_none() {
+                    selected = self.mobile.push(false, &iq);
+                }
+                if let Some((label, samples)) = selected {
+                    self.mode = label;
+                    self.sync += 1;
+                    self.hold = now + 18;
+                    if width == 0 && label.starts_with("TETRA ") {
+                        self.active_width = 25000;
+                    }
+                    pcm = samples;
+                }
+            }
             for event in digital {
                 self.sync += 1;
                 self.hold = now + 36;
@@ -273,7 +323,10 @@ impl Session {
                     6 => "DMR · Buscando señal",
                     7 => "NXDN 4800 · Buscando señal",
                     8 => "NXDN 9600 · Buscando señal",
-                    _ => "YSF · Buscando señal",
+                    9 => "YSF · Buscando señal",
+                    10 => "TETRA TMO · Buscando señal",
+                    11 => "TETRAPOL · Buscando señal",
+                    _ => "TETRA DMO · Buscando señal",
                 };
             } else if rx <= 3 && now > self.hold && now > self.cc_until && self.call.is_none() {
                 let (mode, samples) = self.analog.decode(
@@ -372,7 +425,7 @@ impl Session {
         json!({"running":true,"mode":self.mode,"base":self.base,"center":self.lo,
             "hz":self.call.as_ref().map_or(self.base,|c|c.hz),"db":self.level.round() as i32,
             "sync":self.sync,"control":self.control,"grants":self.grants,"voice":self.voice,
-            "width":self.active_width,"gain":gain,"squelched":self.call.is_none() && self.gate.muted,"seq":seq,"bins":bins})
+            "slot":self.mobile.slot,"scr":self.mobile.scr,"width":self.active_width,"gain":gain,"squelched":self.call.is_none() && self.gate.muted,"seq":seq,"bins":bins})
         .to_string()
     }
 }
@@ -451,11 +504,36 @@ pub fn run(
 }
 
 #[cfg(test)]
+pub(crate) fn auto_test(iq: &[C], expected: &str) -> usize {
+    let mut rx = Session::new(100_000_000);
+    rx.skip = 0;
+    let tones: [C; 5] =
+        std::array::from_fn(|i| C::from_polar(0.6, -std::f32::consts::TAU * i as f32 / 5.));
+    let mut voice = 0;
+    for block in iq.chunks_exact(960) {
+        let raw: Vec<_> = block
+            .iter()
+            .flat_map(|x| tones.iter().map(move |a| x * a).cycle().take(125))
+            .collect();
+        let pcm = rx
+            .process(&mut |_| panic!("salto inesperado"), &raw)
+            .unwrap();
+        if rx.mode.starts_with(expected) && pcm.iter().any(|v| v.unsigned_abs() > 30) {
+            voice += pcm.len() / 160;
+        }
+    }
+    voice
+}
+
+#[cfg(test)]
 mod tests {
     use super::Gate;
     #[test]
     fn auto_voice_through_six_megasample_receiver() {
         use super::*;
+        let _guard = crate::mobile::NATIVE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         use crate::tx::Encoder;
         use std::f32::consts::TAU;
         for (mode, name) in [

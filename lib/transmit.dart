@@ -26,6 +26,7 @@ class _TransmitPageState extends State<TransmitPage> {
     'P25': 'P25 fase 1',
     'M17': 'M17',
     'DMR': 'DMR simplex',
+    'DMO': 'TETRA DMO',
     'NX48': 'NXDN 4800',
     'NX96': 'NXDN 9600',
     'YSF1': 'YSF V/D 1',
@@ -49,6 +50,8 @@ class _TransmitPageState extends State<TransmitPage> {
     'nac': '293',
     'can': '0',
     'ran': '1',
+    'mcc': '',
+    'mnc': '',
   };
   String mode = 'FM', note = '';
   bool wide = false,
@@ -63,8 +66,11 @@ class _TransmitPageState extends State<TransmitPage> {
   late final AppLifecycleListener lifecycle;
   bool get locked => armed || busy || pending;
   bool get nxdn => mode == 'NX48' || mode == 'NX96';
-  bool get identified => mode == 'P25' || mode == 'DMR' || nxdn;
-  String get width => mode == 'AM'
+  bool get identified =>
+      mode == 'P25' || mode == 'DMR' || mode == 'DMO' || nxdn;
+  String get width => mode == 'DMO'
+      ? '25 kHz'
+      : mode == 'AM'
       ? '6,2 kHz'
       : mode == 'FM' && wide
       ? '25 kHz'
@@ -99,7 +105,7 @@ class _TransmitPageState extends State<TransmitPage> {
     'mic': mic,
     'wide': wide,
     'call': fields['call']!.trim().toUpperCase(),
-    for (final k in ['id', 'group', 'color', 'can', 'nac', 'ran'])
+    for (final k in ['id', 'group', 'color', 'can', 'nac', 'ran', 'mcc', 'mnc'])
       k: int.tryParse(fields[k]!, radix: k == 'nac' ? 16 : 10),
   };
   void release({bool disarm = false}) {
@@ -324,18 +330,32 @@ class _TransmitPageState extends State<TransmitPage> {
       ),
     if (identified) ...[
       const SizedBox(height: 14),
-      input('id', 'ID de tu radio', min: 1, max: nxdn ? 65535 : 16777215),
+      input(
+        'id',
+        mode == 'DMO' ? 'ISSI de tu radio' : 'ID de tu radio',
+        min: 1,
+        max: nxdn ? 65535 : 16777215,
+      ),
       const SizedBox(height: 14),
       input(
         'group',
-        'Grupo de voz',
+        mode == 'DMO' ? 'GSSI del grupo' : 'Grupo de voz',
         min: 1,
-        max: mode == 'DMR' ? 16777215 : 65535,
+        max: mode == 'DMR' || mode == 'DMO' ? 16777215 : 65535,
       ),
       const SizedBox(height: 14),
       if (mode == 'P25')
         input('nac', 'NAC hexadecimal', max: 4095)
-      else if (nxdn)
+      else if (mode == 'DMO') ...[
+        input('mcc', 'MCC', max: 1023),
+        const SizedBox(height: 14),
+        input('mnc', 'MNC', max: 16383),
+        const SizedBox(height: 10),
+        const Text(
+          'Grupo directo · Canal A. Perfil de banco sin detección de canal ocupado. Utiliza una carga artificial en TX1.',
+          style: label,
+        ),
+      ] else if (nxdn)
         input('ran', 'RAN', max: 63)
       else
         input('color', 'Código de color'),

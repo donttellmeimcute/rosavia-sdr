@@ -12,7 +12,7 @@ Vista de demostración con señales simuladas. [Ver el panel de móvil](docs/mov
 
 1. Conecta el dispositivo a la misma red de confianza que el receptor. Detén cualquier otra aplicación que controle el Pluto. La versión actual necesita IIOD clásico por TCP 30431, RX1 I/Q de 12 bits y **6 MS/s**, unos 192 Mbit/s de datos útiles. Conviene Ethernet gigabit o una buena conexión wifi. Rosavia inicia la sesión con la ganancia y la entrada de antena seleccionadas en el equipo.
 2. Pulsa **Pluto+**, escribe la IPv4 del receptor y guarda. En iOS permite el acceso a la red local. Toca la frecuencia para introducir MHz con punto o coma. Usa solo señales que tengas autorización para recibir.
-3. Pulsa **Escuchar**. Se reconoce automáticamente AM, FM estrecha, FM comercial mono entre 87 y 108 MHz, P25 fase 1, M17, DMR directo, NXDN o YSF. El receptor se inicia sin emitir tonos. **Probar sonido** envía un tono breve a la salida actual del sistema.
+3. Pulsa **Escuchar**. Se reconoce automáticamente AM, FM estrecha, FM comercial mono entre 87 y 108 MHz, P25 fase 1, M17, DMR directo, NXDN, YSF, TETRA TMO, TETRA DMO o TETRAPOL UHF. El receptor se inicia sin emitir tonos. **Probar sonido** envía un tono breve a la salida actual del sistema.
 4. Para P25 troncalizado, sintoniza un canal de control y deja activado **Seguir llamadas P25**. La aplicación aprende el plan de frecuencias de la señalización válida y usa la separación anunciada entre el canal de control y la voz. El indicador verde sigue la llamada. El marcador rosa conserva la sintonía de partida.
 5. Toca el espectro para cambiar la frecuencia inicial con el paso seleccionado. **Detener** cierra el flujo e intenta restaurar los ajustes de recepción anteriores. Si se pierde la conexión o se cierra el proceso de forma abrupta, verifica los ajustes del Pluto antes de reutilizarlo.
 
@@ -25,6 +25,14 @@ En **Modo RX** elige **Auto** o fija la modulación. **Ancho de canal** controla
 - **Auto**, AM, FM estrecha y modos digitales admiten **4 a 30 kHz**, con pasos predefinidos que incluyen 6,25, 8 y 12,5 kHz. Un filtro demasiado estrecho puede impedir la sincronización.
 - Para FM comercial selecciona ese modo y elige **60 a 200 kHz**. Si quieres que Auto reconozca también FM comercial, deja el ancho en Auto.
 - Con **Ancho de canal → Auto** el marcador muestra el canal nominal. Los filtros internos dependen de la etapa de demodulación. La captura del Pluto continúa a 6 MS/s.
+
+## TETRA y TETRAPOL
+
+**TETRA TMO** recibe la bajada y selecciona una ranura de voz tras validar dos tramas consecutivas del mismo canal. Muestra la ranura activa. En modo Auto el receptor también analiza una rama de 25 kHz para TETRA. Si fijas el ancho manualmente, prueba primero con 25 kHz. El indicador de sincronización puede aparecer mientras solo hay señalización.
+
+**TETRAPOL UHF** recibe la bajada. Detecta la polaridad y el código de canal SCR, valida las tramas y distingue el reposo de la señalización. Exige un inicio de llamada que indique voz en claro antes de entregar audio RP-CELP. Si entras con la llamada empezada, espera el siguiente inicio. Prueba primero con ancho Auto. No incluye la variante VHF.
+
+**TETRA DMO** permite recibir y generar voz de grupo directa en claro en el canal A, con ancho nominal de 25 kHz. En TX selecciona TETRA DMO y escribe tu ISSI, GSSI, MCC y MNC. El programa no toma estos datos de la recepción. Es un perfil experimental de banco para carga artificial o conexión conducida con atenuación adecuada. Genera el establecimiento, las tramas de voz y la señalización de ocupación. No comprueba si el canal está libre, no negocia el acceso al medio ni mantiene la reserva de llamada al soltar el botón. El corte del PTT tiene prioridad sobre el envío de una trama de fin. No incluye canal B, repetidores ni pasarelas. TMO y TETRAPOL solo reciben. El seguimiento automático de asignaciones sigue limitado a P25 fase 1.
 
 ## Micrófono y PTT experimental
 
@@ -43,6 +51,7 @@ En **Modo RX** elige **Auto** o fija la modulación. **Ancho de canal** controla
 | AM | Audio de hasta unos 3,1 kHz, modulación máxima del 80 % |
 | FM estrecha | Canales de 12,5 o 25 kHz, desviación máxima de ±2,5 o ±5 kHz |
 | P25 fase 1 | TX convencional C4FM, grupo, ID y NAC hexadecimal. Seguimiento troncalizado solo en RX |
+| TETRA DMO | Canal A, llamada de grupo en claro, sin infraestructura |
 | M17 | Voz Codec2 a 3200 bit/s, indicativo, CAN y destino general |
 | DMR simplex | Grupo, ID y código de color. Una ranura activa, sin repetidor |
 | NXDN 4800 y 9600 | Llamada de grupo, ID y RAN. EHR a 4800 y EFR a 9600 |
@@ -88,14 +97,16 @@ El motor calcula una FFT de 16.384 puntos con ventana Hann cada 20 ms. En cada f
 
 - P25 fase 1 FDMA con voz IMBE y seguimiento de una llamada de grupo a la vez. Se descartan anuncios de datos y canales vecinos. La reproducción digital espera confirmación de voz en claro. No se descifran llamadas.
 - Cuando ambas portadoras caben en la ventana útil de 5,1 MHz se demodulan en paralelo. Si no caben, el oscilador de recepción cambia de frecuencia y regresa al terminar o al agotarse el tiempo de espera. En ese intervalo pueden perderse otras asignaciones. Se ignoran saltos mayores de 50 MHz y canales sin plan identificado.
-- Quedan fuera P25 fase 2, TETRA, TETRAPOL, D-STAR, dPMR, ProVoice y X2-TDMA. Tampoco se siguen llamadas privadas ni se exploran todas las bandas. La clasificación analógica es heurística. Con señal débil o un formato no reconocido puede haber ruido o silencio. La reproducción es mono a 8 kHz, optimizada para voz.
+- Quedan fuera P25 fase 2, D-STAR, dPMR, ProVoice y X2-TDMA. Tampoco se siguen llamadas privadas ni se exploran todas las bandas. La clasificación analógica es heurística. Con señal débil o un formato no reconocido puede haber ruido o silencio. La reproducción es mono a 8 kHz, optimizada para voz.
 - En móvil se detiene al pasar a segundo plano. La aplicación requiere una radio externa. La frecuencia que admite cada equipo depende de su configuración.
 
 ## Compilar
 
 Usa Flutter 3.44.1, Rust 1.100.1 y las herramientas nativas de cada plataforma. La versión de Rust se elige por comando. El núcleo y las dependencias se compilan desde el código fuente.
 
-Para Windows x64, abre PowerShell con Visual Studio Build Tools 2022 y el SDK de Windows instalados.
+Se necesitan Python 3 y curl. La primera compilación obtiene el código de referencia de voz [ETSI EN 300 395-2](https://www.etsi.org/deliver/etsi_en/300300_300399/30039502/01.03.01_60/en_30039502v010301p0.zip) y verifica su SHA-256. Para prepararlo sin conexión ejecuta `python tool/codec.py ruta/al/archivo.zip` desde la raíz del repositorio. Los archivos generados en `core/native/etsi` quedan fuera de Git.
+
+Para Windows x64, abre PowerShell con Visual Studio Build Tools 2022, el SDK de Windows y clang-cl. Se busca clang-cl en el NDK 28.2.13676358, en PATH o en la ruta indicada por ROSAVIA_CLANG_CL.
 
 ```powershell
 rustup toolchain install 1.100.1 --profile minimal
@@ -137,3 +148,10 @@ La demodulación y el seguimiento están en `core/src`. Se utilizan [sdr-p25](ht
 La voz digital utiliza [Codec2](https://crates.io/crates/codec2/0.3.1), [m17core](https://crates.io/crates/m17core/0.1.0) y [blip25-vocoder](https://crates.io/crates/blip25-vocoder/1.3.0). El autor de este último declara su uso para investigación y enseñanza. Consulta su [aviso de patentes](notices/blip25-PATENT_NOTICE.md) y los [avisos de terceros](notices/Rust.txt) antes de distribuir o utilizar el códec. Los paquetes incluyen estos archivos en los recursos de Flutter.
 
 Las referencias técnicas incluyen [ETSI TS 102 361-1](https://www.etsi.org/deliver/etsi_ts/102300_102399/10236101/02.07.01_60/ts_10236101v020701p.pdf), [NXDN TS 1-A](https://www.qsl.net/kb9mwr/projects/dv/nxdn/NXDN-TS-1-A_v0103.pdf) y [Yaesu Amateur Radio Digital Standards](https://www.yaesu.com/Files/DFDF4D53-1B78-7375-E6C7A6E4B192BE13/Yaesu_Amateur%20Radio%20Digital%20Specs_1V02_EN-GB.pdf).
+
+
+### Dependencias de TETRA y TETRAPOL
+
+El núcleo Rust usa adaptadores nativos en `core/native`. Incluyen partes de [osmo-tetra](https://github.com/osmocom/osmo-tetra/tree/e0f1dc95be43e7531f029a636d76e7e6eabca4fc) para las ráfagas y los códigos de canal, [tetrapol-kit](https://github.com/TenGbps/tetrapol-kit/tree/8378fec8d0e8555c8604714e78f177e2e728db99) para las tramas UHF y [tetrapol-rpcelp](https://github.com/Parnoud/tetrapol-rpcelp/tree/143617d17e70c36b03ba996e2a544db87f3bff30) para la síntesis. Las licencias y los avisos se incluyen en [notices](notices). Los ajustes de portabilidad, los límites de acceso y la separación del estado de los códecs están en los fuentes y en `tool/codec.py`.
+
+La implementación directa se basa en [ETSI EN 300 396-2](https://www.etsi.org/deliver/etsi_en/300300_300399/30039602/01.04.01_60/en_30039602v010401p.pdf) y [ETSI EN 300 396-3](https://www.etsi.org/deliver/etsi_en/300300_300399/30039603/01.04.01_60/en_30039603v010401p.pdf). Las pruebas de bucle interno no certifican conformidad ni compatibilidad con un terminal comercial.

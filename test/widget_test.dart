@@ -18,6 +18,7 @@ class TestRadio implements Receiver {
       source;
   @override
   SstvFrame? image(int seq) => frame?.seq == seq ? null : frame;
+  int reads = 0;
   int freq = 0;
   int filterMode = 0, filterWidth = 0;
   final txRequests = <Map<String, dynamic>>[];
@@ -77,6 +78,7 @@ class TestRadio implements Receiver {
   void dispose() {}
   @override
   Map<String, dynamic> read() => {
+    'seq': ++reads,
     'running': active,
     if (active)
       'gain': {
@@ -128,6 +130,27 @@ void main() {
     await tester.pump();
     expect(attempts, 2);
     expect(rx.active, isTrue);
+
+    Future<void> transition(AppLifecycleState state) async {
+      tester.binding.handleAppLifecycleStateChanged(state);
+      await tester.pump(const Duration(milliseconds: 120));
+    }
+
+    await transition(AppLifecycleState.inactive);
+    await transition(AppLifecycleState.hidden);
+    await transition(AppLifecycleState.paused);
+    final reads = rx.reads;
+    await tester.pump(const Duration(seconds: 1));
+    expect(rx.active, isTrue);
+    expect(rx.reads, reads);
+    await transition(AppLifecycleState.hidden);
+    await transition(AppLifecycleState.inactive);
+    await transition(AppLifecycleState.resumed);
+    expect(rx.reads, greaterThan(reads));
+    expect(attempts, 2);
+    await tester.tap(find.text('Detener'));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(rx.active, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 

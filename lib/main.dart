@@ -244,8 +244,17 @@ class _ConsoleState extends State<Console> {
     super.initState();
     lifecycle = AppLifecycleListener(
       onPause: () {
-        if (!Platform.isWindows) {
+        if (defaultTargetPlatform == TargetPlatform.iOS) {
+          // Rust mantiene el audio. Solo detenemos el refresco del espectro.
+          if (!stopping) timer?.cancel();
+        } else if (!Platform.isWindows) {
           stop();
+        }
+      },
+      onResume: () {
+        if (defaultTargetPlatform == TargetPlatform.iOS && busy) {
+          refresh();
+          if (busy) startRefresh();
         }
       },
       onExitRequested: () async {
@@ -291,6 +300,11 @@ class _ConsoleState extends State<Console> {
     });
     widget.prefs.setInt('hz', hz);
     apply();
+  }
+
+  void startRefresh() {
+    if (timer?.isActive == true) return;
+    timer = Timer.periodic(const Duration(milliseconds: 60), (_) => refresh());
   }
 
   void refresh() {
@@ -364,7 +378,7 @@ class _ConsoleState extends State<Console> {
       });
       return;
     }
-    timer = Timer.periodic(const Duration(milliseconds: 60), (_) => refresh());
+    startRefresh();
     setState(() {
       busy = true;
       scope.reset();

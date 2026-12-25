@@ -104,7 +104,7 @@ El motor calcula una FFT de 16.384 puntos con ventana Hann cada 20 ms. En cada f
 - P25 fase 1 FDMA con voz IMBE y seguimiento de una llamada de grupo a la vez. Se descartan anuncios de datos y canales vecinos. La reproducción digital espera confirmación de voz en claro. No se descifran llamadas.
 - Cuando ambas portadoras caben en la ventana útil de 5,1 MHz se demodulan en paralelo. Si no caben, el oscilador de recepción cambia de frecuencia y regresa al terminar o al agotarse el tiempo de espera. En ese intervalo pueden perderse otras asignaciones. Se ignoran saltos mayores de 50 MHz y canales sin plan identificado.
 - Quedan fuera P25 fase 2, D-STAR, dPMR, ProVoice y X2-TDMA. Tampoco se siguen llamadas privadas ni se exploran todas las bandas. La clasificación analógica es heurística. Con señal débil o un formato no reconocido puede haber ruido o silencio. La reproducción es mono a 8 kHz, optimizada para voz.
-- En móvil se detiene al pasar a segundo plano. La aplicación requiere una radio externa. La frecuencia que admite cada equipo depende de su configuración.
+- En iPhone y iPad, pulsa **Escuchar** antes de cambiar de app o bloquear la pantalla. La recepción continúa mientras haya conexión al Pluto. Vuelve a Rosavia y pulsa **Detener** para terminar. En Android la recepción se detiene al pasar a segundo plano. La transmisión se corta al perder el foco. La aplicación requiere una radio externa. La frecuencia que admite cada equipo depende de su configuración.
 
 ## Compilar
 

@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rosavia/main.dart';
 import 'package:rosavia/radio.dart';
@@ -102,6 +103,33 @@ void main() {
     expect(hzOf('NaN'), isNull);
     expect(hzOf('6001'), isNull);
   });
+  testWidgets('iOS activa la salida antes de RX y permite reintentar', (
+    tester,
+  ) async {
+    const channel = MethodChannel('rosavia/audio');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final rx = TestRadio();
+    var attempts = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'playback');
+      expect(rx.active, isFalse);
+      if (++attempts == 1) throw PlatformException(code: 'playback');
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(Rosavia(rx, await SharedPreferences.getInstance()));
+    await tester.tap(find.text('Escuchar'));
+    await tester.pumpAndSettle();
+    expect(rx.active, isFalse);
+    expect(find.text('No se pudo activar el audio'), findsOneWidget);
+    await tester.tap(find.text('Escuchar'));
+    await tester.pump();
+    expect(attempts, 2);
+    expect(rx.active, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   for (final w in [320, 390, 820, 1100]) {
     testWidgets('panel y seguimiento a $w px', (tester) async {
       tester.view.physicalSize = Size(w.toDouble(), 840);

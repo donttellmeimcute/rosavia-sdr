@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse, FontFeature;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'radio.dart';
 import 'scope.dart';
@@ -192,6 +194,7 @@ class _ConsoleState extends State<Console> {
       report['center'] ?? (hz + 1200000).clamp(70000000, 6000000000);
   String get mode => report['mode'] ?? 'Listo para conectar';
   String get detail {
+    if (report['audioError'] is String) return report['audioError'] as String;
     if (stopping) return 'Liberando el receptor…';
     if (report['error'] == true) {
       return 'Comprueba la conexión y vuelve a intentarlo.';
@@ -323,10 +326,36 @@ class _ConsoleState extends State<Console> {
     });
   }
 
-  void start() {
+  bool preparingAudio = false;
+
+  Future<void> start() async {
+    if (preparingAudio || busy || txPage) return;
     if (addressOf(ip) == null) {
       edit(address: true);
       return;
+    }
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      preparingAudio = true;
+      try {
+        await const MethodChannel('rosavia/audio').invokeMethod<void>('playback');
+      } on PlatformException catch (e) {
+        if (!mounted) return;
+        setState(() {
+          report = {
+            'error': true,
+            'mode': 'No se pudo activar el audio',
+            'audioError': e.message ?? 'Revisa la salida de audio de iOS.',
+          };
+        });
+        return;
+      } finally {
+        preparingAudio = false;
+      }
+      if (!mounted ||
+          txPage ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
     }
     apply();
     if (!widget.radio.start(addressOf(ip)!, hz)) {
@@ -469,7 +498,7 @@ class _ConsoleState extends State<Console> {
     ),
   );
   Future<void> openTx() async {
-    if (txPage || stopping) return;
+    if (txPage || stopping || preparingAudio) return;
     final address = addressOf(ip);
     if (address == null) {
       await edit(address: true);

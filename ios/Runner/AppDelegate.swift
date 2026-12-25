@@ -57,6 +57,20 @@ import UIKit
       }
       presenter.present(sheet, animated: true)
     }
+    let audio = FlutterMethodChannel(
+      name: "rosavia/audio", binaryMessenger: engineBridge.applicationRegistrar.messenger())
+    audio.setMethodCallHandler { call, result in
+      guard call.method == "playback" else { result(FlutterMethodNotImplemented); return }
+      // CPAL consulta los canales y la frecuencia de la ruta al abrir el receptor.
+      let session = AVAudioSession.sharedInstance()
+      do {
+        try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try session.setActive(true)
+        result(nil)
+      } catch {
+        result(FlutterError(code: "playback", message: error.localizedDescription, details: nil))
+      }
+    }
     let channel = FlutterMethodChannel(name: "rosavia/mic", binaryMessenger: engineBridge.applicationRegistrar.messenger())
     channel.setMethodCallHandler { call, result in
       guard call.method == "allow" else { result(FlutterMethodNotImplemented); return }

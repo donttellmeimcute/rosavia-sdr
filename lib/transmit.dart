@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'radio.dart';
 import 'scope.dart';
+import 'sstv.dart';
 
 class TransmitPage extends StatefulWidget {
   final Receiver radio;
@@ -22,6 +24,7 @@ class TransmitPage extends StatefulWidget {
 class _TransmitPageState extends State<TransmitPage> {
   static const names = {
     'FM': 'FM estrecha',
+    'SSTV': 'SSTV · Imagen',
     'AM': 'AM',
     'P25': 'P25 fase 1',
     'M17': 'M17',
@@ -54,17 +57,122 @@ class _TransmitPageState extends State<TransmitPage> {
     'mnc': '',
   };
   String mode = 'FM', note = '';
+  bool get sstv => mode == 'SSTV';
+  late SstvMode format = widget.radio.sstvModes.first;
+  String carrier = 'FM';
+  ui.Image? original;
+  Uint8List? pixels;
+  double progress = 0;
+  bool rendering = false;
+  Future<void> simulate() async {
+    if (locked || pixels == null) return;
+    setState(() {
+      rendering = true;
+      note = 'Simulando la recepción…';
+    });
+    try {
+      final decoded = await widget.radio.simulate(format.id, carrier, pixels!);
+      if (!mounted) return;
+      if (decoded == null) throw const FormatException();
+      setState(() {
+        rendering = false;
+        note = 'Prueba terminada sin emitir por radio.';
+      });
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Recepción simulada · ${format.name}'),
+          content: SingleChildScrollView(
+            child: SizedBox(
+              width: 500,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SstvPreview(format, decoded, maxHeight: 370),
+                  const SizedBox(height: 12),
+                  Text(
+                    '${format.size} · ${sstvCarriers[carrier]}\nRosavia codificó y decodificó la imagen en memoria sin abrir TX1.',
+                    style: label,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cerrar'),
+            ),
+          ],
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        setState(() => note = 'La prueba local no pudo reconstruir la imagen.');
+      }
+    } finally {
+      if (mounted) setState(() => rendering = false);
+    }
+  }
+
+  String get description => sstv
+      ? '${format.name} · ${sstvCarriers[carrier]} · ${format.duration}'
+      : names[mode]!;
+  Future<void> selectImage({bool pattern = false, SstvMode? change}) async {
+    if (locked) return;
+    setState(() {
+      rendering = true;
+      note = '';
+    });
+    ui.Image? source;
+    try {
+      if (change == null && !pattern) {
+        final file = await choosePicture();
+        if (file == null || !mounted) return;
+        source = await openPicture(file);
+      }
+      if (!mounted) return;
+      final next = change ?? format;
+      final current = change == null ? source : original;
+      final data = change != null && pixels == null
+          ? null
+          : await prepareSstv(next, current);
+      if (!mounted) return;
+      setState(() {
+        if (change == null) {
+          original?.dispose();
+          original = source;
+          source = null;
+        }
+        pixels = data;
+        format = next;
+        progress = 0;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => note = e is FormatException
+              ? e.message
+              : 'No se pudo leer la imagen. Prueba con un archivo JPG o PNG.',
+        );
+      }
+    } finally {
+      source?.dispose();
+      if (mounted) setState(() => rendering = false);
+    }
+  }
+
   bool wide = false,
       armed = false,
       pending = false,
       busy = false,
       test = false,
       down = false;
-  int attenuation = 60, elapsed = 0, peak = 0;
+  int attenuation = 60, elapsed = 0, peak = 0, deviation = 0;
   double mic = 1;
   Timer? timer;
   late final AppLifecycleListener lifecycle;
-  bool get locked => armed || busy || pending;
+  bool get locked => armed || busy || pending || rendering;
   bool get nxdn => mode == 'NX48' || mode == 'NX96';
   bool get identified =>
       mode == 'P25' || mode == 'DMR' || mode == 'DMO' || nxdn;
@@ -91,6 +199,7 @@ class _TransmitPageState extends State<TransmitPage> {
 
   @override
   void dispose() {
+    original?.dispose();
     timer?.cancel();
     lifecycle.dispose();
     widget.radio.ptt(false);
@@ -100,6 +209,7 @@ class _TransmitPageState extends State<TransmitPage> {
   Map<String, dynamic> config(bool live) => {
     'live': live,
     'mode': mode,
+    if (sstv) ...{'format': format.id, 'carrier': carrier, 'rgba': pixels},
     'hz': hzOf(fields['hz']!),
     'attenuation': attenuation,
     'mic': mic,
@@ -124,10 +234,15 @@ class _TransmitPageState extends State<TransmitPage> {
     setState(() {
       note = s['mode'] ?? '';
       peak = s['peak'] ?? 0;
+      deviation = s['deviation'] ?? 0;
       elapsed = s['elapsed'] ?? 0;
+      if (s['progress'] is num) {
+        progress = (s['progress'] as num).toDouble().clamp(0, 1);
+      }
+      if (note == 'Envío SSTV completo') progress = 1;
       if (s['running'] != true) {
         timer?.cancel();
-        if (down || s['error'] == true) armed = false;
+        if (sstv || down || s['error'] == true) armed = false;
         busy = test = down = false;
       }
     });
@@ -140,6 +255,7 @@ class _TransmitPageState extends State<TransmitPage> {
         ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
+    if (sstv && (pixels == null || !live)) return;
     final accepted = widget.radio.transmit(widget.address, config(live));
     setState(() {
       if (!accepted) {
@@ -149,8 +265,9 @@ class _TransmitPageState extends State<TransmitPage> {
       }
       busy = down = true;
       test = !live;
-      elapsed = peak = 0;
-      note = 'Preparando micrófono…';
+      elapsed = peak = deviation = 0;
+      progress = 0;
+      note = sstv ? 'Preparando imagen SSTV…' : 'Preparando micrófono…';
       timer = Timer.periodic(const Duration(milliseconds: 75), (_) => poll());
     });
   }
@@ -158,13 +275,17 @@ class _TransmitPageState extends State<TransmitPage> {
   Future<void> prepare(bool live) async {
     if (locked) return;
     if (live && !form.currentState!.validate()) return;
+    if (sstv && pixels == null) {
+      setState(() => note = 'Elige una imagen para transmitir.');
+      return;
+    }
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       pending = true;
       note = '';
     });
     try {
-      if (Platform.isAndroid || Platform.isIOS) {
+      if (!sstv && (Platform.isAndroid || Platform.isIOS)) {
         final allowed = await const MethodChannel(
           'rosavia/mic',
         ).invokeMethod<bool>('allow');
@@ -180,7 +301,7 @@ class _TransmitPageState extends State<TransmitPage> {
         builder: (ctx) => AlertDialog(
           title: const Text('Habilitar PTT'),
           content: Text(
-            '${mhz(hzOf(fields['hz']!)!)} MHz · ${names[mode]}\nAtenuación TX  $attenuation dB\n\nConfirma que estás autorizado a transmitir en esta frecuencia y que la salida TX1 está preparada. Para pruebas utiliza una carga artificial adecuada.',
+            '${mhz(hzOf(fields['hz']!)!)} MHz · $description\nAtenuación TX  $attenuation dB\n\nConfirma que estás autorizado a transmitir en esta frecuencia y que la salida TX1 está preparada. Para pruebas utiliza una carga artificial adecuada.',
           ),
           actions: [
             TextButton(
@@ -311,7 +432,47 @@ class _TransmitPageState extends State<TransmitPage> {
             }),
     ),
     const SizedBox(height: 10),
-    if (mode == 'FM')
+    if (sstv) ...[
+      DropdownButtonFormField<String>(
+        key: const ValueKey('sstv-carrier'),
+        isExpanded: true,
+        initialValue: carrier,
+        decoration: const InputDecoration(labelText: 'Portadora SSTV'),
+        items: [
+          for (final c in sstvCarriers.entries)
+            DropdownMenuItem(value: c.key, child: Text(c.value)),
+        ],
+        onChanged: locked
+            ? null
+            : (v) => setState(() {
+                carrier = v!;
+                note = '';
+                progress = 0;
+              }),
+      ),
+      const SizedBox(height: 14),
+      DropdownButtonFormField<int>(
+        key: const ValueKey('sstv-format'),
+        initialValue: format.id,
+        isExpanded: true,
+        decoration: const InputDecoration(labelText: 'Formato SSTV'),
+        menuMaxHeight: 370,
+        items: [
+          for (final m in widget.radio.sstvModes)
+            DropdownMenuItem(
+              value: m.id,
+              child: Text(m.name, overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: locked
+            ? null
+            : (v) => selectImage(
+                change: widget.radio.sstvModes.firstWhere((m) => m.id == v),
+              ),
+      ),
+      const SizedBox(height: 9),
+      Text('${format.size} · ${format.duration} con cabecera', style: label),
+    ] else if (mode == 'FM')
       SegmentedButton<bool>(
         showSelectedIcon: false,
         segments: const [
@@ -389,61 +550,134 @@ class _TransmitPageState extends State<TransmitPage> {
       style: label,
     ),
   ]);
-  Widget microphone() => box([
-    Row(
-      children: [
-        const Icon(Icons.mic_none_rounded, color: rose),
-        const SizedBox(width: 6),
-        const Expanded(child: Text('Micrófono', style: heading)),
-        Text('$peak %', style: label),
+  Widget sourcePanel() => box([
+    if (sstv) ...[
+      const Row(
+        children: [
+          Icon(Icons.image_outlined, color: rose),
+          SizedBox(width: 8),
+          Expanded(child: Text('Imagen SSTV', style: heading)),
+        ],
+      ),
+      const SizedBox(height: 14),
+      if (pixels != null)
+        SstvPreview(format, pixels!, maxHeight: 205)
+      else
+        Container(
+          height: 125,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: const Color(0xfffff5f9),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: const Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.add_photo_alternate_outlined, color: rose, size: 34),
+              SizedBox(height: 7),
+              Text('JPG, PNG, WebP o BMP', style: label),
+            ],
+          ),
+        ),
+      const SizedBox(height: 12),
+      Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        children: [
+          OutlinedButton.icon(
+            onPressed: locked ? null : () => selectImage(),
+            icon: const Icon(Icons.folder_open_rounded),
+            label: Text(pixels == null ? 'Elegir imagen' : 'Cambiar imagen'),
+          ),
+          TextButton(
+            onPressed: locked ? null : () => selectImage(pattern: true),
+            child: const Text('Barras de color'),
+          ),
+          if (pixels != null && !armed)
+            TextButton.icon(
+              onPressed: locked ? null : simulate,
+              icon: const Icon(Icons.sync_rounded),
+              label: const Text('Probar sin emitir'),
+            ),
+        ],
+      ),
+      if (rendering || progress > 0 || busy || armed) ...[
+        const SizedBox(height: 10),
+        LinearProgressIndicator(
+          value: rendering ? null : progress,
+          color: rose,
+          minHeight: 7,
+          backgroundColor: const Color(0xfff4e5ed),
+          borderRadius: BorderRadius.circular(4),
+        ),
       ],
-    ),
-    const SizedBox(height: 14),
-    LinearProgressIndicator(
-      value: (peak / 100).clamp(0, 1),
-      minHeight: 9,
-      borderRadius: BorderRadius.circular(6),
-      color: peak > 95 ? Colors.red : mint,
-      backgroundColor: const Color(0xfff4e5ed),
-    ),
-    const SizedBox(height: 18),
-    control(
-      'Nivel de entrada',
-      '${mic.toStringAsFixed(1)}×',
-      mic,
-      .1,
-      4,
-      39,
-      (v) => setState(() => mic = v),
-    ),
-    OutlinedButton.icon(
-      onPressed: test
-          ? () => release()
-          : locked
-          ? null
-          : () => prepare(false),
-      icon: Icon(test ? Icons.stop_rounded : Icons.graphic_eq),
-      label: Text(test ? 'Detener prueba' : 'Probar micrófono'),
-    ),
-    const SizedBox(height: 8),
-    const Text(
-      'La prueba solo mide la entrada de audio. No abre TX1.',
-      style: label,
-    ),
+    ] else ...[
+      Row(
+        children: [
+          const Icon(Icons.mic_none_rounded, color: rose),
+          const SizedBox(width: 6),
+          const Expanded(child: Text('Micrófono', style: heading)),
+          Text('$peak %', style: label),
+        ],
+      ),
+      const SizedBox(height: 14),
+      LinearProgressIndicator(
+        value: (peak / 100).clamp(0, 1),
+        minHeight: 9,
+        borderRadius: BorderRadius.circular(6),
+        color: peak > 95 ? Colors.red : mint,
+        backgroundColor: const Color(0xfff4e5ed),
+      ),
+      const SizedBox(height: 18),
+      control(
+        'Nivel de entrada',
+        '${mic.toStringAsFixed(1)}×',
+        mic,
+        .1,
+        4,
+        39,
+        (v) => setState(() => mic = v),
+      ),
+      OutlinedButton.icon(
+        onPressed: test
+            ? () => release()
+            : locked
+            ? null
+            : () => prepare(false),
+        icon: Icon(test ? Icons.stop_rounded : Icons.graphic_eq),
+        label: Text(test ? 'Detener prueba' : 'Probar micrófono'),
+      ),
+      const SizedBox(height: 8),
+      Text(
+        mode == 'FM' && busy
+            ? 'Desviación FM de pico calculada · ±$deviation Hz'
+            : 'La prueba solo mide la entrada de audio. No abre TX1.',
+        style: label,
+      ),
+    ],
     const Divider(color: edge, height: 30),
-    if (note.isNotEmpty) ...[
-      Text(busy ? '$note · ${elapsed}s' : note, style: label),
+    if (note.isNotEmpty || (sstv && armed)) ...[
+      Text(
+        busy && sstv
+            ? '$note · ${(progress * 100).floor()} %'
+            : busy
+            ? '$note · ${elapsed}s'
+            : note,
+        style: label,
+      ),
       const SizedBox(height: 10),
     ],
     if (!armed)
       FilledButton.icon(
-        onPressed: locked ? null : () => prepare(true),
+        onPressed: locked || (sstv && pixels == null)
+            ? null
+            : () => prepare(true),
         icon: const Icon(Icons.lock_open_rounded),
         label: const Text('Habilitar PTT'),
       )
     else ...[
       Text(
-        '${mhz(hzOf(fields['hz']!)!)} MHz · ${names[mode]}',
+        '${mhz(hzOf(fields['hz']!)!)} MHz · $description',
         style: heading,
         textAlign: TextAlign.center,
       ),
@@ -472,9 +706,17 @@ class _TransmitPageState extends State<TransmitPage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.mic_rounded, color: Colors.white, size: 32),
+                Icon(
+                  sstv ? Icons.image_rounded : Icons.mic_rounded,
+                  color: Colors.white,
+                  size: 32,
+                ),
                 Text(
-                  down ? 'Soltar para parar' : 'Mantén pulsado para hablar',
+                  down
+                      ? 'Soltar para parar'
+                      : sstv
+                      ? 'Mantén pulsado para enviar'
+                      : 'Mantén pulsado para hablar',
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     color: Colors.white,
@@ -494,10 +736,16 @@ class _TransmitPageState extends State<TransmitPage> {
       ),
     ],
     const SizedBox(height: 8),
-    const Text(
-      'Máximo 30 s por pulsación. Al salir de TX tendrás que habilitar el PTT de nuevo.',
-      style: label,
-    ),
+    if (sstv)
+      const Text(
+        'Envía una sola imagen. Mantén pulsado hasta que termine. Al soltar o perder el foco se corta el envío.',
+        style: label,
+      )
+    else
+      const Text(
+        'Máximo 30 s por pulsación. Al salir de TX tendrás que habilitar el PTT de nuevo.',
+        style: label,
+      ),
   ]);
   @override
   Widget build(BuildContext context) => PopScope(
@@ -546,14 +794,14 @@ class _TransmitPageState extends State<TransmitPage> {
                           children: [
                             Expanded(child: settings()),
                             const SizedBox(width: 16),
-                            Expanded(child: microphone()),
+                            Expanded(child: sourcePanel()),
                           ],
                         )
                       : Column(
                           children: [
                             settings(),
                             const SizedBox(height: 14),
-                            microphone(),
+                            sourcePanel(),
                           ],
                         ),
                 ),

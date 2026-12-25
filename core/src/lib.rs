@@ -10,6 +10,7 @@ pub mod follow;
 mod mobile;
 mod nxdn;
 pub mod pluto;
+mod sstv;
 #[cfg(test)]
 mod tests;
 mod tx;

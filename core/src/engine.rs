@@ -68,6 +68,8 @@ struct Session {
     plan: Plan,
     call: Option<Call>,
     analog: Analog,
+    sstv: crate::sstv::Receiver,
+    sstv_band: crate::dsp::Filter,
     gate: Gate,
     tick: u64,
     hold: u64,
@@ -99,6 +101,8 @@ impl Session {
             active_width: 12500,
             decoder: Decoder::default(),
             analog: Analog::default(),
+            sstv: Default::default(),
+            sstv_band: crate::dsp::Filter::new(97, 7800., 48000.),
             gate: Gate::default(),
             tick: 0,
             hold: 0,
@@ -134,6 +138,7 @@ impl Session {
         );
         self.nx = [false, true].map(crate::nxdn::Receiver::new);
         self.analog = Analog::configured(mode, width);
+        self.sstv = Default::default();
         self.m17 = Default::default();
         self.dmr = Default::default();
         if let Some(call) = &mut self.call {
@@ -180,6 +185,33 @@ impl Session {
                 self.level = 10.
                     * (self.primary.wide.iter().map(|v| v.norm_sqr()).sum::<f32>() / 4800. + 1e-14)
                         .log10();
+            }
+            if matches!(rx, 0..=2 | 13) && self.call.is_none() {
+                // Con desviación de 5 kHz, el filtro digital de 3,8 kHz
+                // recortaría las bandas laterales de FM durante el VIS.
+                let video;
+                let channel = if width == 0 {
+                    video = self.sstv_band.run(&self.primary.band, 1);
+                    &video
+                } else {
+                    &iq
+                };
+                if self.sstv.push(channel, rx) {
+                    self.sync += 1;
+                }
+                let active = self.sstv.receiving();
+                if now % 5 == 0 || !active {
+                    self.sstv.publish(self.base);
+                }
+                if active || rx == 13 {
+                    self.mode = if active {
+                        "SSTV · Recibiendo imagen"
+                    } else {
+                        "SSTV · Esperando cabecera"
+                    };
+                    self.gate = Gate::default();
+                    return Ok(vec![]);
+                }
             }
             let digital = if matches!(rx, 0 | 4) {
                 self.decoder.push(&iq)
@@ -528,6 +560,42 @@ pub(crate) fn auto_test(iq: &[C], expected: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::Gate;
+    #[test]
+    fn sstv_through_pluto_channel_and_picture_bridge() {
+        use super::*;
+        use crate::sstv::{rv_sstv_read, Signal};
+        let _guard = crate::mobile::NATIVE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let hz = 145_000_000;
+        for mode in [0, 13] {
+            let mut s = Session::new(hz);
+            s.set_filter(mode << 24);
+            let mut signal = Signal::new(8, "FM", vec![180; 320 * 240 * 4]).unwrap();
+            let rotor: [C; 5] =
+                std::array::from_fn(|n| C::from_polar(1., -std::f32::consts::TAU * n as f32 / 5.));
+            for _ in 0..85 {
+                let raw = signal
+                    .by_ref()
+                    .take(960)
+                    .flat_map(|z| rotor.iter().map(move |r| z * r).cycle().take(125))
+                    .collect::<Vec<_>>();
+                s.process(&mut |_| panic!("cambio de canal"), &raw).unwrap();
+            }
+            assert!(s.sstv.receiving());
+            let mut out = vec![0; 28 + 320 * 240 * 4];
+            assert_eq!(
+                unsafe { rv_sstv_read(0, out.as_mut_ptr(), out.len()) },
+                out.len()
+            );
+            let word = |i| u32::from_le_bytes(out[i..i + 4].try_into().unwrap());
+            assert_eq!(word(4), 8);
+            assert!(word(8) >= 4);
+            assert_eq!(word(12), 0);
+            assert_eq!(word(20), hz as u32);
+            assert!(out[28 + 160 * 4].abs_diff(180) < 12);
+        }
+    }
     #[test]
     fn auto_voice_through_six_megasample_receiver() {
         use super::*;

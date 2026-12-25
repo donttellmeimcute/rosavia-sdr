@@ -23,29 +23,40 @@ use std::{
     time::{Duration, Instant},
 };
 
-static PTT: Mutex<Option<(Instant, Instant)>> = Mutex::new(None);
+static PTT: Mutex<Option<(Instant, Instant, Duration)>> = Mutex::new(None);
+const VOICE_LIMIT: Duration = Duration::from_secs(30);
 pub fn begin() {
+    arm(VOICE_LIMIT);
+}
+pub fn begin_image(image: &crate::sstv::Signal) {
+    // Margen para configurar el Pluto y vaciar la cola de TX1. El envío
+    // termina por número de muestras incluso si se mantiene el PTT.
+    arm(Duration::from_millis(
+        (image.total as u64 / 48 + 5000).min(415000),
+    ));
+}
+fn arm(limit: Duration) {
     let now = Instant::now();
-    *PTT.lock().unwrap() = Some((now, now));
+    *PTT.lock().unwrap() = Some((now, now, limit));
 }
 pub fn key(pressed: bool) {
     let mut latch = PTT.lock().unwrap();
     if !pressed {
         *latch = None;
-    } else if let Some((start, last)) = *latch {
-        if valid(start, last, Instant::now()) {
-            *latch = Some((start, Instant::now()));
+    } else if let Some((start, last, limit)) = *latch {
+        let now = Instant::now();
+        if valid(start, last, now, limit) {
+            *latch = Some((start, now, limit));
         }
     }
 }
-fn valid(start: Instant, last: Instant, now: Instant) -> bool {
-    now.duration_since(last) < Duration::from_millis(400)
-        && now.duration_since(start) < Duration::from_secs(30)
+fn valid(start: Instant, last: Instant, now: Instant, limit: Duration) -> bool {
+    now.duration_since(last) < Duration::from_millis(400) && now.duration_since(start) < limit
 }
 fn held() -> bool {
     PTT.lock()
         .unwrap()
-        .is_some_and(|(start, last)| valid(start, last, Instant::now()))
+        .is_some_and(|(start, last, limit)| valid(start, last, Instant::now(), limit))
 }
 
 type Audio = std::result::Result<Vec<f32>, String>;
@@ -240,12 +251,62 @@ impl Wave {
     }
 }
 
+pub(crate) fn send_image(
+    ip: Ipv4Addr,
+    settings: Value,
+    mut image: crate::sstv::Signal,
+    notify: impl Fn(String),
+) -> Result<&'static str> {
+    let hz = settings["hz"].as_i64().unwrap_or_default();
+    let attenuation = settings["attenuation"].as_i64().unwrap_or_default();
+    ensure!(settings["live"] == true && held(), "PTT liberado");
+    let mut tx = TxRadio::open(ip, hz, attenuation, held)?;
+    let result = (|| -> Result<&'static str> {
+        let mut wave = Wave {
+            phase: C::default(),
+            prev: 0.,
+            am: false,
+        };
+        let mut samples = VecDeque::with_capacity(480);
+        let mut packed = Vec::with_capacity(FS / 25);
+        let start = Instant::now();
+        // Reloj absoluto. Permitir al DAC hasta dos bloques de adelanto
+        // para absorber fluctuaciones de red y del temporizador de Windows.
+        let blocks = image.total.div_ceil(480);
+        for block in 0..blocks + 3 {
+            if !held() {
+                return Ok("Envío SSTV interrumpido");
+            }
+            samples.extend(image.by_ref().take(480));
+            samples.resize(480, C::default());
+            wave.iq_block(&mut samples, &mut packed);
+            if !held() {
+                return Ok("Envío SSTV interrumpido");
+            }
+            tx.push(&packed)?;
+            let target = start + Duration::from_millis(10 * (block as u64 + 1));
+            if let Some(wait) =
+                target.checked_duration_since(Instant::now() + Duration::from_millis(18))
+            {
+                std::thread::sleep(wait);
+            }
+            if block % 10 == 0 {
+                notify(json!({"running":true,"tx":true,"mode":"Transmitiendo SSTV","elapsed":image.samples/48000,
+                    "progress":image.samples as f64/image.total as f64}).to_string());
+            }
+        }
+        Ok("Envío SSTV completo")
+    })();
+    tx.close()?;
+    result
+}
+
 pub(crate) fn run(ip: Ipv4Addr, settings: Value, notify: impl Fn(String)) -> Result<()> {
     let live = settings["live"] == true;
     let hz = settings["hz"].as_i64().unwrap_or_default();
     let attenuation = settings["attenuation"].as_i64().unwrap_or_default();
     let gain = settings["mic"].as_f64().unwrap_or(1.).clamp(0.1, 4.) as f32;
-    let mut codec = if live {
+    let mut codec = if live || settings["mode"] == "FM" {
         Encoder::new(&settings)?
     } else {
         Encoder::Fm(2500.)
@@ -270,6 +331,7 @@ pub(crate) fn run(ip: Ipv4Addr, settings: Value, notify: impl Fn(String)) -> Res
         let mut clock = 0u32;
         let mut dc = 0.;
         let mut peak = 0.0f32;
+        let mut deviation = 0.0f32;
         let start = Instant::now();
         let mut last = start;
         let mut audio_time = start;
@@ -305,6 +367,11 @@ pub(crate) fn run(ip: Ipv4Addr, settings: Value, notify: impl Fn(String)) -> Res
                 }
                 let filtered =
                     filter.run(&samples.drain(..codec.frame_len()).collect::<Vec<_>>(), 1);
+                if let Encoder::Fm(max_dev) = &codec {
+                    for v in &filtered {
+                        deviation = deviation.max(v.re.abs().min(1.) * max_dev);
+                    }
+                }
                 if live {
                     if let Encoder::Dmo(dmo) = &mut codec {
                         let pcm = std::array::from_fn(|i| (filtered[6 * i].re * 29000.) as i16);
@@ -331,16 +398,19 @@ pub(crate) fn run(ip: Ipv4Addr, settings: Value, notify: impl Fn(String)) -> Res
                 let now = Instant::now();
                 let next = deadline.unwrap_or(now) + Duration::from_millis(10);
                 tx.push(&packed)?;
-                deadline = Some(next.max(Instant::now()));
+                // Mantener el reloj de muestras aunque un envío llegue tarde.
+                // Acotar la recuperación a dos bloques para no acumular voz.
+                deadline = Some(next.max(Instant::now() - Duration::from_millis(20)));
                 if let Some(delay) =
-                    next.checked_duration_since(Instant::now() + Duration::from_millis(3))
+                    next.checked_duration_since(Instant::now() + Duration::from_millis(18))
                 {
                     std::thread::sleep(delay);
                 }
             }
             if last.elapsed() >= Duration::from_millis(80) {
-                notify(json!({"running":true,"tx":live,"mode":if live{"Transmitiendo"}else{"Prueba de micrófono"},"peak":(peak*100.) as u32,"elapsed":start.elapsed().as_secs()}).to_string());
+                notify(json!({"running":true,"tx":live,"mode":if live{"Transmitiendo"}else{"Prueba de micrófono"},"peak":(peak*100.) as u32,"deviation":deviation.round() as u32,"elapsed":start.elapsed().as_secs()}).to_string());
                 peak = 0.;
+                deviation = 0.;
                 last = Instant::now();
             }
         }
@@ -362,14 +432,62 @@ mod tests {
         key(false);
         key(true);
         assert!(!held());
-        assert!(valid(t, t, t + Duration::from_millis(300)));
-        assert!(!valid(t, t, t + Duration::from_millis(401)));
+        assert!(valid(t, t, t + Duration::from_millis(300), VOICE_LIMIT));
+        assert!(!valid(t, t, t + Duration::from_millis(401), VOICE_LIMIT));
         assert!(!valid(
             t,
             t + Duration::from_secs(30),
-            t + Duration::from_secs(30)
+            t + Duration::from_secs(30),
+            VOICE_LIMIT
         ));
         assert!(Encoder::new(&json!({"mode":"P25","id":0,"nac":0,"group":1})).is_err());
+    }
+    #[test]
+    fn fm_dac_preserves_modulation_across_blocks() {
+        for wide in [false, true] {
+            let mut enc = Encoder::new(&json!({"mode":"FM","wide":wide})).unwrap();
+            let mut wave = Wave {
+                phase: C::new(1., 0.),
+                prev: 0.,
+                am: false,
+            };
+            let mut bytes = Vec::new();
+            let mut last = C::new(1., 0.);
+            let mut filter = Filter::new(97, 3100., 48000.);
+            let max_dev = if wide { 5000. } else { 2500. };
+            for frame in 0..10 {
+                let input = (0..960)
+                    .map(|i| {
+                        let t = (frame * 960 + i) as f32 / 48000.;
+                        C::new(
+                            0.29 * (TAU * 820. * t).sin() + 0.32 * (TAU * 1875. * t).sin(),
+                            0.,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let voice = filter.run(&input, 1);
+                let mut dev = VecDeque::from(enc.modulate(&voice).unwrap());
+                let mut voiced = 0;
+                for block in 0..2 {
+                    wave.block(&mut dev, &mut bytes);
+                    for (i, iq) in bytes.chunks_exact(FS / 48000 * 4).enumerate() {
+                        let b = &iq[iq.len() - 4..];
+                        let z = C::new(
+                            i16::from_le_bytes([b[0], b[1]]) as f32,
+                            i16::from_le_bytes([b[2], b[3]]) as f32,
+                        );
+                        let recovered = (z * last.conj()).arg() * 48000. / TAU;
+                        last = z;
+                        let expected = voice[block * 480 + i].re * max_dev;
+                        assert!((recovered - expected).abs() < 19.);
+                        if recovered.abs() > 500. {
+                            voiced += 1;
+                        }
+                    }
+                }
+                assert!(voiced > 250);
+            }
+        }
     }
     #[test]
     fn iq_modulation() {

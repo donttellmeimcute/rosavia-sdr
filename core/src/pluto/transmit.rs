@@ -1,5 +1,5 @@
 //! TX1 mediante IIOD clásico, sin búfer cíclico. Exclusivo del PTT.
-use super::{device, Link};
+use super::{device, sample_rate_matches, Link};
 use anyhow::{ensure, Context, Result};
 use std::{io::Write, net::Ipv4Addr, time::Duration};
 
@@ -28,12 +28,21 @@ fn connect(ip: Ipv4Addr) -> Result<Link> {
 }
 impl TxRadio {
     fn set(&mut self, key: &str, v: i64) -> Result<()> {
+        // Evitar volver a pedir al PLL un valor ya redondeado en cada PTT.
+        if key == RATE && sample_rate_matches(v, self.control.value(&self.phy, RATE)?) {
+            return Ok(());
+        }
         self.control.set(&self.phy, key, v)?;
         let actual = self.control.value(&self.phy, key)?;
-        ensure!(
-            actual == v || (key == LO && actual.abs_diff(v) <= 100),
-            "El Pluto+ no confirmó {key}"
-        );
+        if key == RATE {
+            ensure!(sample_rate_matches(v,actual),
+                "Muestreo TX incompatible. Se pidieron {v} muestras/s y el Pluto+ devolvió {actual}.");
+        } else {
+            ensure!(
+                actual == v || (key == LO && actual.abs_diff(v) <= 100),
+                "El Pluto+ no confirmó {key}. Se pidió {v} y devolvió {actual}."
+            );
+        }
         Ok(())
     }
     pub(crate) fn open(
@@ -65,11 +74,9 @@ impl TxRadio {
         ];
         let mut stream = connect_link()?;
         ensure!(held(), "PTT liberado");
-        stream.send(&format!("OPEN {dac} {BLOCK} 00000003\r\n"))?;
-        ensure!(stream.num()? == 0, "TX1 ocupado");
         let mut tx = Self {
             control: ctrl,
-            stream: Some(stream),
+            stream: None,
             phy,
             dac,
             old,
@@ -77,6 +84,9 @@ impl TxRadio {
         };
         tx.set(OFF, 1)?;
         tx.control.write_attr(&tx.phy, LEVEL, "-89.75")?;
+        // En cf_axi_dds, escribir raw=0 selecciona DATA_SEL_ZERO para
+        // todos los canales. OPEN aplica la máscara de TX1 y selecciona
+        // DATA_SEL_DMA. Invertir el orden silencia I/Q aun con el LO activo.
         tx.control.set(&tx.dac, DDS, 0)?;
         ensure!(
             tx.control.value(&tx.dac, DDS)? == 0,
@@ -85,6 +95,10 @@ impl TxRadio {
         tx.set(RATE, FS as i64)?;
         tx.set(BW, 300000)?;
         tx.set(LO, hz)?;
+        ensure!(held(), "PTT liberado");
+        stream.send(&format!("OPEN {} {BLOCK} 00000003\r\n", tx.dac))?;
+        ensure!(stream.num()? == 0, "TX1 ocupado");
+        tx.stream = Some(stream);
         tx.control.set(&tx.phy, LEVEL, -attenuation)?;
         let level = tx.control.get(&format!("READ {} {LEVEL}", tx.phy))?;
         let db = level.trim_end_matches("dB").trim().parse::<f32>()?;
@@ -119,10 +133,12 @@ impl TxRadio {
         off.context("Verifica el apagado de TX1 en el Pluto+")?;
         mute.context("No se confirmó la atenuación al cerrar")?;
         self.closed = true;
+        let mut restored = Ok(());
         for (key, value) in [RATE, BW, LO].into_iter().zip(self.old) {
-            self.set(key, value)?;
+            // Un error al recuperar el reloj no debe impedir los demás ajustes.
+            restored = restored.and(self.set(key, value));
         }
-        Ok(())
+        restored.context("No se pudieron restaurar todos los ajustes de TX")
     }
 }
 impl Drop for TxRadio {
@@ -139,16 +155,27 @@ mod tests {
         collections::HashMap,
         io::{BufRead, BufReader, Read},
         net::{TcpListener, TcpStream},
+        sync::{
+            atomic::{AtomicU8, Ordering},
+            Arc,
+        },
         thread,
     };
     // Servidor exclusivamente local. No usa la dirección ni el puerto del Pluto.
-    fn mock(socket: TcpStream) -> Vec<String> {
+    fn mock(
+        socket: TcpStream,
+        source: Arc<AtomicU8>,
+        initial_rate: i64,
+        offset: i64,
+    ) -> Vec<String> {
         socket.set_nodelay(true).unwrap();
         socket
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
         let mut r = BufReader::new(socket);
         let mut state = HashMap::<String, String>::new();
+        let rate = format!("iio:device0 {RATE}");
+        state.insert(rate.clone(), initial_rate.to_string());
         let mut log = vec![];
         loop {
             let mut command = String::new();
@@ -163,6 +190,11 @@ mod tests {
                 )
             } else if line.starts_with("OPEN ") {
                 assert_eq!(line, "OPEN iio:device2 24000 00000003");
+                assert_eq!(
+                    source.swap(2, Ordering::SeqCst),
+                    1,
+                    "DDS debe quedar apagado antes de OPEN"
+                );
                 "0\n".to_owned()
             } else if let Some(key) = line.strip_prefix("READ ") {
                 reply(state.get(key).map(String::as_str).unwrap_or("3000000"))
@@ -171,11 +203,28 @@ mod tests {
                 let mut data = vec![0; n.parse().unwrap()];
                 r.read_exact(&mut data).unwrap();
                 let v = String::from_utf8(data).unwrap();
+                if key == format!("iio:device2 {DDS}") && v == "0" {
+                    source.store(1, Ordering::SeqCst);
+                }
+                if key == format!("iio:device0 {OFF}") && v == "0" {
+                    assert_eq!(source.load(Ordering::SeqCst), 2);
+                }
                 log.push(format!("{key} {v}"));
-                state.insert(key.to_owned(), v);
+                let reported = if key == rate {
+                    let requested = v.parse::<i64>().unwrap();
+                    (requested + if requested == FS as i64 { offset } else { -2 }).to_string()
+                } else {
+                    v
+                };
+                state.insert(key.to_owned(), reported);
                 format!("{n}\n")
             } else {
                 assert_eq!(line, "WRITEBUF iio:device2 96000");
+                assert_eq!(
+                    source.load(Ordering::SeqCst),
+                    2,
+                    "I/Q sin seleccionar en el DAC"
+                );
                 r.get_mut().write_all(b"0\n").unwrap();
                 let mut buf = vec![0; 96000];
                 r.read_exact(&mut buf).unwrap();
@@ -189,14 +238,37 @@ mod tests {
     }
 
     #[test]
+    fn clock_margin_is_small_and_symmetric() {
+        for hz in [2_400_000, 6_000_000] {
+            for delta in [-5, -2, 0, 2, 5] {
+                assert!(sample_rate_matches(hz, hz + delta));
+            }
+            for delta in [-6, 6, 1000] {
+                assert!(!sample_rate_matches(hz, hz + delta));
+            }
+            assert!(!sample_rate_matches(hz, 0));
+        }
+    }
+
+    #[test]
     fn tx1_only_while_held_and_off_before_restoring_clock() {
-        for released in [false, true] {
+        for (initial_rate, offset, released) in [
+            (6_000_000, 0, false),
+            (6_000_000, -2, false),
+            (6_000_000, -2, true),
+            (2_399_998, 0, false),
+            (6_000_000, -96_000, false),
+        ] {
+            let mismatch = offset == -96_000;
             let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
             let addr = listener.local_addr().unwrap();
             let server = thread::spawn(move || {
                 let ctrl = listener.accept().unwrap().0;
-                let control = thread::spawn(move || mock(ctrl));
-                let data = mock(listener.accept().unwrap().0);
+                let source = Arc::new(AtomicU8::new(0));
+                let control_source = Arc::clone(&source);
+                let control =
+                    thread::spawn(move || mock(ctrl, control_source, initial_rate, offset));
+                let data = mock(listener.accept().unwrap().0, source, initial_rate, offset);
                 (control.join().unwrap(), data)
             });
             let count = Cell::new(0);
@@ -211,28 +283,52 @@ mod tests {
                 60,
                 || {
                     count.set(count.get() + 1);
-                    !released || count.get() == 1
+                    !released || count.get() <= 2
                 },
             );
             match result {
                 Ok(mut tx) => {
-                    assert!(!released);
+                    assert!(!released && !mismatch);
                     tx.push(&vec![1; BLOCK * 4]).unwrap();
                     tx.close().unwrap();
+                }
+                Err(e) if mismatch => {
+                    assert!(
+                        e.to_string().contains("2400000") && e.to_string().contains("2304000"),
+                        "{e}"
+                    );
                 }
                 Err(e) => assert!(released && e.to_string().contains("liberado"), "{e}"),
             }
             let (control, data) = server.join().unwrap();
-            assert_eq!(data.len(), if released { 1 } else { 2 });
+            assert_eq!(
+                data.len(),
+                if mismatch {
+                    0
+                } else if released {
+                    1
+                } else {
+                    2
+                }
+            );
             let power = |v| format!("iio:device0 {OFF} {v}");
             assert_eq!(control[0], power(1));
-            assert_eq!(control.contains(&power(0)), !released);
+            assert_eq!(control.contains(&power(0)), !released && !mismatch);
             assert!(control.contains(&format!("iio:device2 {DDS} 0")));
-            assert_eq!(control[control.len() - 5], power(1));
-            assert_eq!(
-                control[control.len() - 4],
-                format!("iio:device0 {LEVEL} -89.75")
-            );
+            let clock_writes = control
+                .iter()
+                .filter(|cmd| cmd.starts_with(&format!("iio:device0 {RATE} ")))
+                .count();
+            assert_eq!(clock_writes, if initial_rate == 2_399_998 { 0 } else { 2 });
+            let off = control.iter().rposition(|v| v == &power(1)).unwrap();
+            assert!(off > 0);
+            assert_eq!(control[off + 1], format!("iio:device0 {LEVEL} -89.75"));
+            if clock_writes > 0 {
+                assert_eq!(
+                    control[off + 2],
+                    format!("iio:device0 {RATE} {initial_rate}")
+                );
+            }
             assert_eq!(
                 control.last().unwrap(),
                 &format!("iio:device0 {LO} 3000000")

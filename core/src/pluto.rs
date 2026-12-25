@@ -15,6 +15,13 @@ pub const N: usize = RATE as usize / 50;
 const LO: &str = "OUTPUT altvoltage0 frequency"; // RX_LO del AD9361
 const BW: &str = "INPUT voltage0 rf_bandwidth";
 const FS: &str = "INPUT voltage0 sampling_frequency";
+
+// El Pluto+ puede devolver 2_399_998 al solicitar 2_400_000. Limitar el
+// margen al reloj de muestras, tanto al configurarlo como al restaurarlo.
+fn sample_rate_matches(requested: i64, reported: i64) -> bool {
+    requested > 0 && reported > 0 && requested.abs_diff(reported) <= 5
+}
+
 struct Link(BufReader<TcpStream>);
 impl Link {
     fn new(ip: Ipv4Addr) -> Result<Self> {
@@ -137,7 +144,7 @@ impl Pluto {
         };
         // Comprobar disponibilidad antes de modificar el sintonizador.
         p.start()?;
-        if p.current[0] != RATE || p.current[1] != RATE {
+        if !sample_rate_matches(RATE, p.current[0]) || p.current[1] != RATE {
             p.stop_stream()?;
             p.configure(0, RATE)?;
             p.configure(1, RATE)?;
@@ -147,7 +154,7 @@ impl Pluto {
         Ok(p)
     }
     fn configure(&mut self, i: usize, hz: i64) -> Result<()> {
-        if self.current[i] == hz {
+        if self.current[i] == hz || (i == 0 && sample_rate_matches(hz, self.current[i])) {
             return Ok(());
         }
         let k = [FS, BW, LO][i];
@@ -155,10 +162,15 @@ impl Pluto {
         self.current[i] = hz;
         let actual = self.ctrl.value(&self.dev, k)?;
         self.current[i] = actual;
-        ensure!(
-            actual.abs_diff(hz) <= if i == 2 { 100 } else { 0 },
-            "El Pluto+ devolvió {actual} para {k}"
-        );
+        if i == 0 {
+            ensure!(sample_rate_matches(hz, actual),
+              "Muestreo RX incompatible. Se pidieron {hz} muestras/s y el Pluto+ devolvió {actual}.");
+        } else {
+            ensure!(
+                actual.abs_diff(hz) <= if i == 2 { 100 } else { 0 },
+                "El Pluto+ devolvió {actual} para {k}"
+            );
+        }
         Ok(())
     }
     fn start(&mut self) -> Result<()> {
@@ -239,9 +251,12 @@ impl Pluto {
             if let Err(e) = (|| -> Result<()> {
                 if self.ctrl.value(&self.dev, key)? == self.current[i] {
                     self.ctrl.set(&self.dev, key, self.original[i])?;
+                    let restored = self.ctrl.value(&self.dev, key)?;
                     ensure!(
-                        self.ctrl.value(&self.dev, key)? == self.original[i],
-                        "Verifica el ajuste {key}"
+                        restored == self.original[i]
+                            || (i == 0 && sample_rate_matches(self.original[i], restored)),
+                        "Verifica el ajuste {key}. Se pidió {} y el Pluto+ devolvió {restored}.",
+                        self.original[i]
                     );
                 }
                 self.current[i] = self.original[i];

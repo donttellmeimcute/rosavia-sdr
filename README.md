@@ -34,6 +34,12 @@ En **Modo RX** elige **Auto** o fija la modulación. **Ancho de canal** controla
 
 **TETRA DMO** permite recibir y generar voz de grupo directa en claro en el canal A, con ancho nominal de 25 kHz. En TX selecciona TETRA DMO y escribe tu ISSI, GSSI, MCC y MNC. El programa no toma estos datos de la recepción. Es un perfil experimental de banco para carga artificial o conexión conducida con atenuación adecuada. Genera el establecimiento, las tramas de voz y la señalización de ocupación. No comprueba si el canal está libre, no negocia el acceso al medio ni mantiene la reserva de llamada al soltar el botón. El corte del PTT tiene prioridad sobre el envío de una trama de fin. No incluye canal B, repetidores ni pasarelas. TMO y TETRAPOL solo reciben. El seguimiento automático de asignaciones sigue limitado a P25 fase 1.
 
+## Imágenes SSTV
+
+En Windows, pulsa **SSTV** o selecciona **Modo RX → SSTV · Auto** y después **Escuchar**. El modo general **Auto** también detecta imágenes. Empieza antes de la cabecera. Al recibir una imagen puedes ampliarla y guardarla en PNG.
+
+En **TX → Modulación → SSTV · Imagen**, elige la modulación de radio, el formato de imagen y una foto. **Barras de color → Probar sin emitir** permite probar la codificación y recepción sin conectar una radio. Para enviar una sola imagen, configura la frecuencia TX, habilita el PTT y mantén pulsado hasta que termine. El límite de 30 s se mantiene para voz. [Formatos, controles y límites de SSTV](docs/SSTV.md).
+
 ## Micrófono y PTT experimental
 
 ![Panel de transmisión bloqueado](docs/tx.png)
@@ -42,7 +48,7 @@ En **Modo RX** elige **Auto** o fija la modulación. **Ancho de canal** controla
 2. **Probar micrófono** mide la entrada predeterminada y permite comprobar el nivel sin abrir TX1. En móvil concede permiso al micrófono. La aplicación no guarda el audio.
 3. Para emitir, escribe por separado una frecuencia que tengas autorización para usar. Elige la modulación, tus identificadores y la atenuación. El valor inicial es 60 dB. Un valor mayor reduce el nivel de salida. No es una medida de potencia radiada.
 4. Verifica la salida física TX1 y utiliza una carga artificial adecuada para las pruebas. Pulsa **Habilitar PTT**, comprueba la frecuencia y confirma. Mantén pulsado para hablar. Espera a que aparezca **Transmitiendo**. Suelta para parar. El primer audio puede tardar mientras se prepara el flujo.
-5. El PTT se interrumpe al soltar, sacar el dedo del botón, perder el foco, superar 30 s o interrumpirse la señal de actividad de la interfaz durante 400 ms. Al cortar se descarta el audio pendiente y la última trama digital puede quedar incompleta. La frecuencia, la habilitación y los identificadores de TX no se guardan.
+5. El PTT se interrumpe al soltar, sacar el dedo del botón, perder el foco o interrumpirse la señal de actividad de la interfaz durante 400 ms. La voz se corta a los 30 s y SSTV al completar una imagen. Al cortar se descarta el audio pendiente y la última trama digital puede quedar incompleta. La frecuencia, la habilitación y los identificadores de TX no se guardan.
 
 **No hay transmisión automática.** El panel nunca importa frecuencias, grupos ni identificadores del canal de control o de una llamada recibida. El PTT funciona en modo directo y no se registra en redes troncalizadas.
 

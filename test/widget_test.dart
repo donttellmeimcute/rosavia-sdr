@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rosavia/main.dart';
@@ -5,6 +6,17 @@ import 'package:rosavia/radio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class TestRadio implements Receiver {
+  @override
+  final sstvModes = const [
+    SstvMode(8, 'Robot 36', 320, 240, 36910),
+    SstvMode(95, 'PD120', 640, 496, 127014),
+  ];
+  SstvFrame? frame;
+  @override
+  Future<Uint8List?> simulate(int id, String carrier, Uint8List source) async =>
+      source;
+  @override
+  SstvFrame? image(int seq) => frame?.seq == seq ? null : frame;
   int freq = 0;
   int filterMode = 0, filterWidth = 0;
   final txRequests = <Map<String, dynamic>>[];

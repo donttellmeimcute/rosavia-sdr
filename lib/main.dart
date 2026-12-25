@@ -11,6 +11,7 @@ import 'waterfall.dart';
 import 'memories.dart';
 import 'gain.dart';
 import 'transmit.dart';
+import 'sstv.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -126,6 +127,7 @@ class _ConsoleState extends State<Console> {
     'TETRA TMO',
     'TETRAPOL UHF',
     'TETRA DMO',
+    'SSTV · Auto',
   ];
   static const narrow = [
     0,
@@ -177,6 +179,13 @@ class _ConsoleState extends State<Console> {
   bool expanded = false;
   Timer? timer;
   Map<String, dynamic> report = {};
+  SstvFrame? picture;
+  Widget sstv() => card(
+    SstvReception(
+      frame: picture,
+      live: busy && mode == 'SSTV · Recibiendo imagen' && picture?.hz == hz,
+    ),
+  );
   late final scope = Spectrum(ScopeSettings.load(widget.prefs));
   int get tuned => report['hz'] ?? hz;
   int get center =>
@@ -189,6 +198,11 @@ class _ConsoleState extends State<Console> {
     }
     if (!busy) {
       return 'Conecta el Pluto+ a tu red y elige la frecuencia de inicio.';
+    }
+    if (mode.startsWith('SSTV')) {
+      return mode.contains('Esperando')
+          ? 'Detección automática en la frecuencia sintonizada.'
+          : 'La imagen se actualiza línea a línea.';
     }
     if (mode.contains('protegida')) {
       return 'El audio protegido permanece en silencio.';
@@ -288,6 +302,7 @@ class _ConsoleState extends State<Console> {
       return;
     }
     setState(() {
+      picture = widget.radio.image(picture?.seq ?? 0) ?? picture;
       busy = data['running'] == true;
       if (!busy) {
         stopping = false;
@@ -481,6 +496,15 @@ class _ConsoleState extends State<Console> {
     }
   }
 
+  void selectRx(int next) {
+    setState(() {
+      rxMode = next;
+      width = savedWidth();
+      scope.channelWidth = viewWidth;
+    });
+    widget.prefs.setInt('rxMode', next);
+  }
+
   Widget header() => Row(
     children: [
       ClipRRect(
@@ -502,6 +526,31 @@ class _ConsoleState extends State<Console> {
           ),
         ),
       ),
+      if (MediaQuery.sizeOf(context).width >= 610) ...[
+        TextButton.icon(
+          onPressed: stopping || txPage
+              ? null
+              : () {
+                  selectRx(rxMode == 13 ? 0 : 13);
+                  widget.radio.filter(rxMode, width);
+                },
+          icon: Icon(
+            rxMode == 13
+                ? Icons.check_circle_rounded
+                : Icons.satellite_alt_rounded,
+            size: 18,
+          ),
+          label: const Text(
+            'SSTV',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          style: TextButton.styleFrom(
+            backgroundColor: rxMode == 13 ? rose : null,
+            foregroundColor: rxMode == 13 ? Colors.white : rose,
+          ),
+        ),
+        const SizedBox(width: 8),
+      ],
       TextButton(
         onPressed: stopping || txPage ? null : openTx,
         style: TextButton.styleFrom(
@@ -607,14 +656,7 @@ class _ConsoleState extends State<Console> {
           List.generate(rxModes.length, (i) => i),
           rxMode,
           (i) => rxModes[i],
-          (v) {
-            setState(() {
-              rxMode = v;
-              width = savedWidth();
-              scope.channelWidth = viewWidth;
-            });
-            widget.prefs.setInt('rxMode', v);
-          },
+          selectRx,
         ),
         const SizedBox(width: 10),
         menu(
@@ -654,7 +696,7 @@ class _ConsoleState extends State<Console> {
                 ),
               ),
             ),
-            chip(rxMode == 0 ? 'Automático' : 'RX fijo', rose),
+            chip(rxMode == 0 || rxMode == 13 ? 'Automático' : 'RX fijo', rose),
           ],
         ),
         const SizedBox(height: 10),
@@ -987,6 +1029,8 @@ class _ConsoleState extends State<Console> {
               );
             }
             final wide = constraints.maxWidth >= 790;
+            final showImage =
+                rxMode == 13 || (rxMode <= 2 && picture?.hz == hz);
             final viewHeight = wide
                 ? (constraints.maxHeight - 421).clamp(320.0, 820.0)
                 : 310.0;
@@ -1022,6 +1066,7 @@ class _ConsoleState extends State<Console> {
                             Expanded(
                               child: Column(
                                 children: [
+                                  if (showImage) ...[sstv(), gap],
                                   card(spectrum(viewHeight)),
                                   gap,
                                   status(),
@@ -1033,6 +1078,7 @@ class _ConsoleState extends State<Console> {
                       else ...[
                         tuning(),
                         gap,
+                        if (showImage) ...[sstv(), gap],
                         card(spectrum(viewHeight)),
                         gap,
                         status(),

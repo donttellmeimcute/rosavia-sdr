@@ -64,7 +64,7 @@ pub extern "C" fn rv_set(hz: i64, volume: u32, follow: i32) {
 }
 #[no_mangle]
 pub extern "C" fn rv_filter(mode: u32, width: u32) {
-    if mode <= 12
+    if mode <= 13
         && (width == 0
             || if mode == 3 {
                 (60000..=200000).contains(&width)
@@ -105,6 +105,19 @@ pub unsafe extern "C" fn rv_state(ptr: *mut u8, cap: usize) -> usize {
 /// `ptr` contiene exactamente `len` bytes de JSON UTF-8 durante esta llamada.
 #[no_mangle]
 pub unsafe extern "C" fn rv_tx(ip: u32, ptr: *const u8, len: usize) -> i32 {
+    rv_tx_image(ip, ptr, len, std::ptr::null(), 0)
+}
+/// # Safety
+/// JSON de configuración y, para SSTV, una imagen RGBA de tamaño exacto.
+/// Ambos punteros solo son necesarios durante esta llamada.
+#[no_mangle]
+pub unsafe extern "C" fn rv_tx_image(
+    ip: u32,
+    ptr: *const u8,
+    len: usize,
+    rgba: *const u8,
+    size: usize,
+) -> i32 {
     if ptr.is_null() || len == 0 || len > 1024 {
         return 0;
     }
@@ -113,20 +126,55 @@ pub unsafe extern "C" fn rv_tx(ip: u32, ptr: *const u8, len: usize) -> i32 {
     else {
         return 0;
     };
+    let image = if settings["mode"] == "SSTV" {
+        if settings["live"] != true || rgba.is_null() || size == 0 || size > 800 * 616 * 4 {
+            return 0;
+        }
+        let Some(id) = settings["format"]
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok())
+        else {
+            return 0;
+        };
+        let Ok(signal) = crate::sstv::Signal::new(
+            id,
+            settings["carrier"].as_str().unwrap_or(""),
+            std::slice::from_raw_parts(rgba, size).to_vec(),
+        ) else {
+            return 0;
+        };
+        Some(signal)
+    } else {
+        if size != 0 {
+            return 0;
+        }
+        None
+    };
     if !settings.is_object() || BUSY.swap(true, AcqRel) {
         return 0;
     }
-    crate::tx::begin();
-    send(serde_json::json!({"running":true,"mode":"Preparando micrófono…"}).to_string());
+    let label = if let Some(ref signal) = image {
+        crate::tx::begin_image(signal);
+        "Preparando imagen SSTV…"
+    } else {
+        crate::tx::begin();
+        "Preparando micrófono…"
+    };
+    send(serde_json::json!({"running":true,"mode":label}).to_string());
     let result = thread::Builder::new()
         .name("Rosavia PTT".into())
         .stack_size(6 * 1024 * 1024)
         .spawn(move || {
-            let attempt =
-                std::panic::catch_unwind(|| crate::tx::run(Ipv4Addr::from(ip), settings, send));
+            let attempt = std::panic::catch_unwind(|| {
+                if let Some(signal) = image {
+                    crate::tx::send_image(Ipv4Addr::from(ip), settings, signal, send)
+                } else {
+                    crate::tx::run(Ipv4Addr::from(ip), settings, send).map(|_| "PTT liberado")
+                }
+            });
             crate::tx::key(false);
             let (message, error) = match attempt {
-                Ok(Ok(())) => ("PTT liberado".to_owned(), false),
+                Ok(Ok(status)) => (status.to_owned(), false),
                 Ok(Err(e)) => (format!("{e:#}"), true),
                 Err(_) => (
                     "TX interrumpida. Verifica la salida del Pluto+.".into(),

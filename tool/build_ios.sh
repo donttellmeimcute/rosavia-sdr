@@ -19,7 +19,7 @@ icon=ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png
 # Verificar que el enlazador conserva la interfaz FFI que usa Dart.
 app=build/ios/iphoneos/Runner.app
 nm -gU "$app/Runner" > build/ios/exports.txt
-for name in rv_start rv_stop rv_set rv_tone rv_sql rv_gain rv_filter rv_tx rv_key rv_state \
+for name in rv_start rv_stop rv_set rv_tone rv_doppler rv_sql rv_gain rv_filter rv_tx rv_key rv_state \
             rv_sstv_modes rv_sstv_read rv_tx_image rv_sstv_loop; do
     grep -q "_$name$" build/ios/exports.txt
 done

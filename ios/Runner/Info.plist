@@ -18,6 +18,8 @@
 	<false/>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Puedes guardar en Fotos las imágenes SSTV que recibas y elijas compartir.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Rosavia calcula los pases y el efecto Doppler desde tu posición sin enviar tus coordenadas.</string>
 	<key>NSMicrophoneUsageDescription</key>
     <string>Rosavia usa el micrófono para la prueba de nivel y la voz mientras pulsas PTT.</string>
     <key>NSLocalNetworkUsageDescription</key>

@@ -1,9 +1,12 @@
 import AVFoundation
+import CoreLocation
+import JavaScriptCore
 import Flutter
 import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private let orbit = OrbitBridge()
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -22,6 +25,7 @@ import UIKit
       }
     }
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    orbit.register(engineBridge.applicationRegistrar.messenger())
     let files = FlutterMethodChannel(name: "rosavia/sstv", binaryMessenger: engineBridge.applicationRegistrar.messenger())
     files.setMethodCallHandler { call, result in
       guard call.method == "exportPNG" else { result(FlutterMethodNotImplemented); return }
@@ -86,5 +90,81 @@ import UIKit
         }
       }
     }
+  }
+}
+
+private final class OrbitBridge: NSObject, CLLocationManagerDelegate {
+  private let worker = DispatchQueue(label: "rosavia.orbit", qos: .userInitiated)
+  private var engine: JSContext?
+  private var location: CLLocationManager?
+  private var channel: FlutterMethodChannel?
+  private var watching = false
+
+  func register(_ messenger: FlutterBinaryMessenger) {
+    let bridge = FlutterMethodChannel(name: "rosavia/orbit", binaryMessenger: messenger)
+    channel = bridge
+    bridge.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else { result(nil); return }
+      switch call.method {
+      case "watch":
+        self.watching = call.arguments as? Bool == true
+        if self.watching {
+          if self.location == nil {
+            let manager = CLLocationManager()
+            manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+            manager.distanceFilter = 250
+            self.location = manager
+            manager.delegate = self
+          }
+          self.updateLocation(CLLocationManager.authorizationStatus())
+        } else {
+          self.location?.stopUpdatingLocation()
+        }
+        result(nil)
+      case "solve":
+        guard let args = call.arguments as? [Any], args.count == 6 else { result(nil); return }
+        self.worker.async {
+          if self.engine == nil, let js = JSContext() {
+            for name in ["sgp4", "orbit"] {
+              let key = FlutterDartProject.lookupKey(forAsset: "assets/orbit/" + name + ".txt")
+              guard let path = Bundle.main.path(forResource: key, ofType: nil),
+                    let script = try? String(contentsOfFile: path, encoding: .utf8) else { break }
+              js.evaluateScript(script)
+            }
+            self.engine = js
+          }
+          self.engine?.exception = nil
+          let value = self.engine?.objectForKeyedSubscript("solve")?.call(withArguments: args)
+          let output = value?.isString == true ? value?.toString() : nil
+          DispatchQueue.main.async { result(output) }
+        }
+      default: result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  private func updateLocation(_ status: CLAuthorizationStatus) {
+    guard watching else { return }
+    switch status {
+    case .notDetermined: location?.requestWhenInUseAuthorization()
+    case .authorizedAlways, .authorizedWhenInUse: location?.startUpdatingLocation()
+    default: channel?.invokeMethod("denied", arguments: nil)
+    }
+  }
+
+  func locationManager(_ manager: CLLocationManager, didChangeAuthorization status: CLAuthorizationStatus) {
+    updateLocation(status)
+  }
+
+  func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    guard watching, let fix = locations.last, fix.horizontalAccuracy >= 0,
+          abs(fix.timestamp.timeIntervalSinceNow) < 120 else { return }
+    channel?.invokeMethod("site", arguments: [
+      fix.coordinate.latitude, fix.coordinate.longitude, fix.verticalAccuracy < 0 ? 0 : fix.altitude
+    ])
+  }
+
+  func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+    if watching { channel?.invokeMethod("unavailable", arguments: nil) }
   }
 }

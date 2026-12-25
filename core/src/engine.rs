@@ -18,6 +18,7 @@ pub static FOLLOW: AtomicBool = AtomicBool::new(true);
 pub static TONE: AtomicBool = AtomicBool::new(false);
 pub(crate) static GAIN_REQUEST: std::sync::Mutex<Option<(i32, i32)>> = std::sync::Mutex::new(None);
 pub(crate) static RX_FILTER: AtomicU32 = AtomicU32::new(0);
+pub static DOPPLER: AtomicI32 = AtomicI32::new(0);
 pub static SQL: AtomicI32 = AtomicI32::new(-120);
 
 #[derive(Default)]
@@ -178,6 +179,8 @@ impl Session {
         let mut pcm = vec![];
         let mut next = None;
         if (self.lo - self.base).abs() <= LIMIT {
+            let shift = DOPPLER.load(Ordering::Relaxed) as i64;
+            self.primary.set_offset(self.base - self.lo + shift);
             let iq = self.primary.tune(raw);
             self.level =
                 10. * (iq.iter().map(|x| x.norm_sqr()).sum::<f32>() / 960. + 1e-14).log10();

@@ -58,6 +58,8 @@ class PlutoRadio implements Receiver {
       : DynamicLibrary.open(
           Platform.isWindows ? 'rosavia.dll' : 'librosavia.so',
         );
+  late final doppler = _lib
+      .lookupFunction<Void Function(Int32), void Function(int)>('rv_doppler');
   late final _start = _lib
       .lookupFunction<Int32 Function(Uint32, Int64), int Function(int, int)>(
         'rv_start',

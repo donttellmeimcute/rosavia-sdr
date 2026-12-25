@@ -63,6 +63,10 @@ pub extern "C" fn rv_set(hz: i64, volume: u32, follow: i32) {
     FOLLOW.store(follow != 0, Release);
 }
 #[no_mangle]
+pub extern "C" fn rv_doppler(hz: i32) {
+    crate::engine::DOPPLER.store(hz.clamp(-250000, 250000), Release);
+}
+#[no_mangle]
 pub extern "C" fn rv_filter(mode: u32, width: u32) {
     if mode <= 13
         && (width == 0

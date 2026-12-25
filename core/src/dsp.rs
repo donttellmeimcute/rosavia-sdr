@@ -40,6 +40,7 @@ impl Filter {
     }
 }
 pub struct Channel {
+    offset: i64,
     rotor: Vec<C>,
     phase: C,
     turn: C,
@@ -51,15 +52,31 @@ pub struct Channel {
     pub band: Vec<C>,
 }
 impl Channel {
-    pub fn new(offset: i64) -> Self {
+    fn oscillator(offset: i64) -> impl Fn(usize) -> C {
         let angle = -std::f64::consts::TAU * offset as f64 / RATE as f64;
-        let osc = |i: usize| {
+        move |i: usize| {
             C::from_polar(
                 1.,
                 (angle * i as f64).rem_euclid(std::f64::consts::TAU) as f32,
             )
-        };
+        }
+    }
+    // Conservar la fase, los filtros y el decodificador durante el pase.
+    pub fn set_offset(&mut self, offset: i64) {
+        if self.offset == offset {
+            return;
+        }
+        self.offset = offset;
+        let osc = Self::oscillator(offset);
+        for (i, value) in self.rotor.iter_mut().enumerate() {
+            *value = osc(i);
+        }
+        self.turn = osc(N);
+    }
+    pub fn new(offset: i64) -> Self {
+        let osc = Self::oscillator(offset);
         Self {
+            offset,
             rotor: (0..N).map(osc).collect(),
             turn: osc(N),
             phase: C::new(1., 0.),
@@ -330,4 +347,24 @@ fn channel_width_rejects_adjacent_tone() {
     };
     assert!(measure(8000) < 0.01);
     assert!(measure(20000) > 0.90);
+}
+
+#[cfg(test)]
+#[test]
+fn doppler_moves_the_passband_without_resetting_phase() {
+    let mut ch = Channel::new(0);
+    ch.set_width(8000);
+    let mut phase = 0.0f64;
+    for hz in [6111i64, 4923, 0, -4801, -6192] {
+        let previous = ch.phase;
+        ch.set_offset(hz);
+        assert_eq!(ch.phase, previous);
+        let step = std::f64::consts::TAU * hz as f64 / RATE as f64;
+        let input = (0..N)
+            .map(|i| C::from_polar(1., (phase + i as f64 * step) as f32))
+            .collect::<Vec<_>>();
+        let out = ch.tune(&input);
+        assert!(out[200..].iter().all(|y| (y.re - 1.).abs() < 0.01 && y.im.abs() < 0.01));
+        phase = (phase + step * N as f64).rem_euclid(std::f64::consts::TAU);
+    }
 }

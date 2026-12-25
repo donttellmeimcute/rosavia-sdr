@@ -14,6 +14,7 @@ import 'memories.dart';
 import 'gain.dart';
 import 'transmit.dart';
 import 'sstv.dart';
+import 'satellites.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -179,6 +180,10 @@ class _ConsoleState extends State<Console> {
   late int width = savedWidth();
   bool txPage = false;
   bool expanded = false;
+  late final satellite = SatelliteTracker(widget.prefs, (offset) {
+    final radio = widget.radio;
+    if (radio is PlutoRadio) radio.doppler(offset);
+  });
   Timer? timer;
   Map<String, dynamic> report = {};
   SstvFrame? picture;
@@ -281,6 +286,7 @@ class _ConsoleState extends State<Console> {
   void dispose() {
     timer?.cancel();
     lifecycle.dispose();
+    if (Platform.isIOS) satellite.dispose();
     widget.radio.dispose();
     super.dispose();
   }
@@ -293,6 +299,7 @@ class _ConsoleState extends State<Console> {
 
   void tune(int next) {
     if (next < 70000000 || next > 6000000000) return;
+    if (Platform.isIOS) satellite.setFrequency(next);
     setState(() {
       hz = next;
       scope.reset();
@@ -351,7 +358,9 @@ class _ConsoleState extends State<Console> {
     if (defaultTargetPlatform == TargetPlatform.iOS) {
       preparingAudio = true;
       try {
-        await const MethodChannel('rosavia/audio').invokeMethod<void>('playback');
+        await const MethodChannel(
+          'rosavia/audio',
+        ).invokeMethod<void>('playback');
       } on PlatformException catch (e) {
         if (!mounted) return;
         setState(() {
@@ -828,6 +837,27 @@ class _ConsoleState extends State<Console> {
         ),
         const SizedBox(height: 7),
         filters(),
+        if (Platform.isIOS)
+          ListenableBuilder(
+            listenable: satellite,
+            builder: (_, _) => TextButton.icon(
+              onPressed: () async {
+                satellite.setFrequency(hz);
+                await Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SatellitePage(satellite, tune),
+                  ),
+                );
+                satellite.closePage();
+              },
+              icon: const Icon(Icons.satellite_alt),
+              label: Text(
+                satellite.tracking
+                    ? 'Doppler · ${satellite.signedOffset} Hz'
+                    : 'Satélites y pases',
+              ),
+            ),
+          ),
         const SizedBox(height: 15),
         SizedBox(
           width: double.infinity,

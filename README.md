@@ -161,3 +161,11 @@ Las referencias técnicas incluyen [ETSI TS 102 361-1](https://www.etsi.org/deli
 El núcleo Rust usa adaptadores nativos en `core/native`. Incluyen partes de [osmo-tetra](https://github.com/osmocom/osmo-tetra/tree/e0f1dc95be43e7531f029a636d76e7e6eabca4fc) para las ráfagas y los códigos de canal, [tetrapol-kit](https://github.com/TenGbps/tetrapol-kit/tree/8378fec8d0e8555c8604714e78f177e2e728db99) para las tramas UHF y [tetrapol-rpcelp](https://github.com/Parnoud/tetrapol-rpcelp/tree/143617d17e70c36b03ba996e2a544db87f3bff30) para la síntesis. Las licencias y los avisos se incluyen en [notices](notices). Los ajustes de portabilidad, los límites de acceso y la separación del estado de los códecs están en los fuentes y en `tool/codec.py`.
 
 La implementación directa se basa en [ETSI EN 300 396-2](https://www.etsi.org/deliver/etsi_en/300300_300399/30039602/01.04.01_60/en_30039602v010401p.pdf) y [ETSI EN 300 396-3](https://www.etsi.org/deliver/etsi_en/300300_300399/30039603/01.04.01_60/en_30039603v010401p.pdf). Las pruebas de bucle interno no certifican conformidad ni compatibilidad con un terminal comercial.
+
+## Satélites en iPhone y iPad
+
+En **Satélites y pases**, elige un satélite o busca por NORAD. Toca **Mi ubicación** o introduce latitud y longitud en grados decimales (oeste y sur negativos). La posición se calcula localmente. Se actualiza al desplazarte con la app abierta y en segundo plano se usa la última lectura. Los pases son geométricos, en hora local y sobre el horizonte ideal. El terreno y los datos antiguos pueden reducir la precisión.
+
+Elige una bajada o sintoniza manualmente en el receptor. Activa **Corregir Doppler en RX** para ajustar el mezclador digital una vez por segundo. Vuelve al panel, selecciona el modo y pulsa **Escuchar**. Desactiva la corrección cuando termines. No se modifica la transmisión.
+
+El motor SGP4 de Rosa Orbit usa satellite.js 6.0.1 (MIT, ver notices/SatelliteLicense.txt). Las órbitas se consultan por número NORAD en [CelesTrak](https://celestrak.org/) sin enviar coordenadas. La selección de frecuencias de [SatNOGS DB](https://db.satnogs.org/about/) y sus colaboradores se distribuye bajo [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Se filtraron las bajadas de radioaficionado y se conservaron identificador, descripción y frecuencia inferior.

@@ -12,6 +12,15 @@ import UIKit
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    // Rosa SDR guardaba la dirección en AppStorage. Conserva cualquier cambio hecho en Rosavia.
+    let defaults = UserDefaults.standard
+    if defaults.object(forKey: "flutter.ip") == nil,
+       let oldIP = defaults.string(forKey: "plutoIP")?.trimmingCharacters(in: .whitespacesAndNewlines) {
+      let parts = oldIP.split(separator: ".", omittingEmptySubsequences: false)
+      if parts.count == 4 && parts.allSatisfy({ UInt8($0) != nil }) {
+        defaults.set(oldIP, forKey: "flutter.ip")
+      }
+    }
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let files = FlutterMethodChannel(name: "rosavia/sstv", binaryMessenger: engineBridge.applicationRegistrar.messenger())
     files.setMethodCallHandler { call, result in

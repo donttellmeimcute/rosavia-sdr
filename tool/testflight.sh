@@ -37,4 +37,3 @@ codesign --verify --strict --deep "$app"
 ditto -c -k --keepParent Payload Rosavia.ipa
 printf %s "$ASC_KEY" | base64 -D > "private_keys/AuthKey_$ASC_KEY_ID.p8"
 xcrun altool --upload-app --type ios --file Rosavia.ipa --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
-

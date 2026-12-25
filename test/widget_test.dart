@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rosavia/main.dart';
 import 'package:rosavia/radio.dart';
@@ -106,6 +106,7 @@ void main() {
   testWidgets('iOS activa la salida antes de RX y permite reintentar', (
     tester,
   ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     const channel = MethodChannel('rosavia/audio');
     final messenger = tester.binding.defaultBinaryMessenger;
     final rx = TestRadio();

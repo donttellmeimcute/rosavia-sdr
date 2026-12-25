@@ -1,6 +1,12 @@
 name: iPhone y iPad
 on:
   workflow_dispatch:
+    inputs:
+      testflight_run:
+        description: ID de ejecución exitosa para firmar y enviar a TestFlight (vacío para compilar)
+        type: string
+        required: false
+        default: ''
   push:
     branches: [main]
     paths: ['core/**', 'lib/**', 'ios/**', 'pubspec.*', 'tool/build_ios.sh', 'tool/codec.py', 'notices/**', '.github/workflows/ios.yml']
@@ -8,7 +14,8 @@ permissions:
   contents: read
 jobs:
   ios:
-    runs-on: macos-15
+    if: inputs.testflight_run == ''
+    runs-on: macos-15-intel
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -34,3 +41,44 @@ jobs:
           name: Rosavia-SDR-iPhone-iPad-unsigned
           path: build/ios/Rosavia-SDR-iOS-unsigned.ipa
           if-no-files-found: error
+  testflight:
+    if: github.ref == 'refs/heads/ios/sstv-pluto' && github.event_name == 'workflow_dispatch' && inputs.testflight_run != ''
+    environment: rosavia-testflight
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verificar el origen y el código de la compilación
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.testflight_run }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          meta=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
+          jq -e '.conclusion=="success" and .event=="workflow_dispatch" and .path==".github/workflows/ios.yml" and (.head_branch=="ios/sstv-pluto" or .head_branch=="ci/rosavia-ios-10-intel")' <<< "$meta"
+          rev=$(jq -r .head_sha <<< "$meta")
+          git diff --exit-code "$rev" HEAD -- core ios lib pubspec.yaml pubspec.lock tool/build_ios.sh tool/codec.py
+          gh run download "$RUN_ID" -n Rosavia-SDR-iPhone-iPad-unsigned -D "$RUNNER_TEMP/dist"
+          ditto -x -k "$RUNNER_TEMP/dist/Rosavia-SDR-iOS-unsigned.ipa" "$RUNNER_TEMP"
+          version=$(awk '/^version:/ {print $2}' pubspec.yaml)
+          echo "BUILD_NUMBER=${version#*+}" >> "$GITHUB_ENV"
+          echo "MARKETING_VERSION=${version%+*}" >> "$GITHUB_ENV"
+          xcode=$(find /Applications -maxdepth 1 -name 'Xcode_26*.app' | grep -E '/Xcode_26(\.[0-9]+)*\.app$' | sort -V | tail -1)
+          sudo xcode-select -s "$xcode/Contents/Developer"
+      - name: Firmar y enviar a TestFlight
+        env:
+          IOS_P12: ${{ secrets.IOS_P12 }}
+          IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+          IOS_PROFILE: ${{ secrets.IOS_PROFILE }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY: ${{ secrets.ASC_KEY }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: bash tool/testflight.sh
+

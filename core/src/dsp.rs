@@ -77,7 +77,7 @@ impl Channel {
         let osc = Self::oscillator(offset);
         Self {
             offset,
-            rotor: (0..N).map(osc).collect(),
+            rotor: (0..N).map(&osc).collect(),
             turn: osc(N),
             phase: C::new(1., 0.),
             mix: vec![C::default(); N],
